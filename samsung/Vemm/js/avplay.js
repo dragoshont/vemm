@@ -5,6 +5,23 @@
 }(this, function () {
     "use strict";
 
+    var nativeErrors = [
+        "PLAYER_ERROR_INVALID_PARAMETER", "PLAYER_ERROR_NO_SUCH_FILE", "PLAYER_ERROR_INVALID_OPERATION",
+        "PLAYER_ERROR_SEEK_FAILED", "PLAYER_ERROR_INVALID_STATE", "PLAYER_ERROR_NOT_SUPPORTED_FILE",
+        "PLAYER_ERROR_NOT_SUPPORTED_FORMAT", "PLAYER_ERROR_INVALID_URI", "PLAYER_ERROR_CONNECTION_FAILED",
+        "PLAYER_ERROR_GENEREIC", "TypeMismatchError", "NotSupportedError", "InvalidValuesError",
+        "InvalidAccessError", "InvalidStateError", "UnknownError"
+    ];
+    var operations = ["avplay-open", "avplay-close", "avplay-prebuffer", "avplay-prepare", "avplay-prepare-timeout",
+        "avplay-prepare-close-timeout", "avplay-resume", "avplay-play", "avplay-pause", "avplay-stop", "avplay-stream",
+        "avplay-seek", "avplay-seek-timeout", "avplay-tracks", "avplay-track-selection", "avplay-subtitles",
+        "avplay-suspend", "avplay-restore"];
+    function nativeErrorCode(value) {
+        var name = typeof value === "string" ? value : value && typeof value.name === "string" ? value.name : "";
+        return nativeErrors.indexOf(name) !== -1 ? name : "";
+    }
+    function operationCode(value) { return operations.indexOf(value) !== -1 ? value : ""; }
+
     var nativePlayers = [];
     function nativePlayer(avplay) {
         for (var i = 0; i < nativePlayers.length; i += 1) {
@@ -34,16 +51,23 @@
         var closing = null;
         var buffering = false;
 
-        function notify(type, detail, reason) { emit({ type: type, state: state, position: position, duration: duration, detail: detail, reason: reason }); }
+        function notify(type, detail, reason, code) {
+            var event = { type: type, state: state, position: position, duration: duration, detail: detail };
+            if (nativeErrorCode(reason)) { event.reason = reason; event.nativeCode = reason; }
+            if (operationCode(code)) { event.code = code; }
+            emit(event);
+        }
         function transition(next) { state = next; notify("state"); }
         function bufferChanged(active) {
             if (buffering === active) { return; }
             buffering = active;
             notify("buffering", active);
         }
-        function error(operation) {
+        function error(operation, cause) {
             var failure = new Error("Samsung playback failed during " + operation + ". Stop and retry this title.");
             failure.code = "avplay-" + operation;
+            var nativeCode = nativeErrorCode(cause);
+            if (nativeCode) { failure.nativeCode = nativeCode; failure.reason = nativeCode; }
             return failure;
         }
         function requireState(allowed, operation) {
@@ -63,7 +87,7 @@
                     if (avplay.getState() !== "NONE") { throw error("close"); }
                 } catch (failure) {
                     transition("error");
-                    throw error("close");
+                    throw error("close", failure);
                 }
                 shared.owner = null;
             }
@@ -194,7 +218,7 @@
                 pending = reject;
                 var moved = null;
                 var ownPrepare = null;
-                function failed(operation, reason) {
+                function failed(operation, cause) {
                     if (ownGeneration !== generation || !pending) { return; }
                     clearTimeout(timer);
                     timer = null;
@@ -202,15 +226,13 @@
                     pending = null;
                     generation += 1;
                     transition("error");
-                    var failure = error(operation);
-                    if (reason) { failure.reason = String(reason); }
-                    reject(failure);
+                    reject(error(operation, cause));
                 }
                 try {
                     avplay.open(url);
                     if (mode.prebuffer && offset > 0) {
                         try { avplay.setStreamingProperty("PREBUFFER_MODE", String(offset)); }
-                        catch (failure) { failed("prebuffer"); return; }
+                        catch (failure) { failed("prebuffer", failure); return; }
                     }
                     setBuffering(buffer);
                     avplay.setDisplayRect(0, 0, 1920, 1080);
@@ -258,7 +280,8 @@
                             else {
                                 generation += 1;
                                 if (pendingSeek) { pendingSeek(new Error("Seek cancelled.")); }
-                                transition("error"); notify("error", error("stream").message, String(type || ""));
+                                var failure = error("stream", type);
+                                transition("error"); notify("error", failure.message, failure.nativeCode, failure.code);
                             }
                         }
                     };
@@ -273,11 +296,11 @@
                             duration = Math.max(0, Number(avplay.getDuration()) || 0);
                             transition("ready");
                             var resumeWait = options.resumeSeekTimeout || 8000;
-                            function play(resumed) {
+                            function play(resumed, cause) {
                                 if (ownGeneration !== generation || !pending) { return; }
                                 // A held start cannot fix a missed resume after playing; it fails, and
                                 // the caller starts again in the ordinary way.
-                                if (mode.hold && !resumed) { failed("resume"); return; }
+                                if (mode.hold && !resumed) { failed("resume", cause); return; }
                                 try {
                                     if (!mode.hold) { avplay.play(); applySubtitleOutput(); }
                                     // Prepared at the offset, AVPlay reports 0 until it plays.
@@ -294,8 +317,8 @@
                                             if (paused && state !== "paused") {
                                                 try { avplay.pause(); }
                                                 catch (failure) {
-                                                    try { avplay.stop(); } catch (stopFailure) { failed("stop"); return; }
-                                                    failed("pause");
+                                                    try { avplay.stop(); } catch (stopFailure) { failed("stop", stopFailure); return; }
+                                                    failed("pause", failure);
                                                     return;
                                                 }
                                                 if (ownGeneration !== generation || !pending) { return; }
@@ -306,7 +329,7 @@
                                         };
                                         timer = setTimeout(function () { if (moved) { moved(); } }, 3000);
                                     } else { pending = null; resolve(); }
-                                } catch (failure) { failed("play"); return; }
+                                } catch (failure) { failed("play", failure); return; }
                                 if (!resumed) { seekWhilePlaying(); }
                             }
                             // A READY-state seek is unreliable for HLS on Tizen: on a UE55MU6172 it never
@@ -334,24 +357,24 @@
                             if (offset > 0) {
                                 var readySettled = false;
                                 var readyGuard = null;
-                                var settleReady = function (resumed) {
+                                var settleReady = function (resumed, cause) {
                                     if (readySettled) { return; }
                                     readySettled = true;
                                     clearTimeout(readyGuard);
-                                    play(resumed);
+                                    play(resumed, cause);
                                 };
                                 try {
-                                    avplay.seekTo(offset, function () { settleReady(true); }, function () { settleReady(false); });
-                                } catch (failure) { settleReady(false); }
+                                    avplay.seekTo(offset, function () { settleReady(true); }, function (cause) { settleReady(false, cause); });
+                                } catch (failure) { settleReady(false, failure); }
                                 if (!readySettled) { readyGuard = setTimeout(function () { settleReady(false); }, resumeWait); }
                             } else { play(true); }
-                        } catch (failure) { failed("prepare"); }
+                        } catch (failure) { failed("prepare", failure); }
                     }, function (cause) {
-                        if (prepared(ownPrepare)) { failed("prepare", cause && cause.name || cause); }
+                        if (prepared(ownPrepare)) { failed("prepare", cause); }
                     });
                 } catch (failure) {
                     if (nativeOwner.prepare === ownPrepare) { nativeOwner.prepare = null; }
-                    failed("open");
+                    failed("open", failure);
                 }
             });
         }
@@ -385,9 +408,9 @@
                                 position = Math.max(0, Math.round(Number(avplay.getCurrentTime()) || 0));
                                 finish(null, position);
                                 notify("time");
-                            } catch (failure) { finish(error("seek")); }
-                        }, function () { finish(error("seek")); });
-                    } catch (failure) { finish(error("seek")); return; }
+                            } catch (failure) { finish(error("seek", failure)); }
+                        }, function (cause) { finish(error("seek", cause)); });
+                    } catch (failure) { finish(error("seek", failure)); return; }
                     // Counted from the call's return, so time the page spent blocked in it is not a timeout.
                     if (!settled) { timeout = setTimeout(function () { finish(error("seek-timeout")); }, options.seekTimeout || 10000); }
                 });
@@ -398,7 +421,7 @@
             snapshot: function () { return { state: state, position: position, duration: duration }; },
             pause: function () {
                 requireState(["playing"], "pause");
-                try { avplay.pause(); transition("paused"); } catch (failure) { throw error("pause"); }
+                try { avplay.pause(); transition("paused"); } catch (failure) { throw error("pause", failure); }
             },
             play: function () {
                 requireState(["paused", "ready"], "play");
@@ -406,13 +429,13 @@
                     var held = state === "ready";
                     avplay.play();
                     if (held) { applySubtitleOutput(); }
-                } catch (failure) { throw error("play"); }
+                } catch (failure) { throw error("play", failure); }
                 transition("playing");
                 watchClock();
             },
             tracks: function () {
                 requireState(["ready", "playing", "paused"], "list tracks");
-                try { return avplay.getTotalTrackInfo(); } catch (failure) { throw error("tracks"); }
+                try { return avplay.getTotalTrackInfo(); } catch (failure) { throw error("tracks", failure); }
             },
             selectTrack: function (type, index) {
                 requireState(["playing", "paused"], "change track");
@@ -428,7 +451,7 @@
                     if (resume && avplay.getState() === "PAUSED") {
                         try { avplay.play(); } catch (resumeFailure) { transition("error"); }
                     }
-                    throw error("track-selection");
+                    throw error("track-selection", failure);
                 }
             },
             subtitles: function (enabled) {
@@ -436,17 +459,17 @@
                 try {
                     avplay.setSilentSubtitle(!enabled);
                     if (subtitleOutput) { subtitleOutput.enabled = !!enabled; }
-                } catch (failure) { throw error("subtitles"); }
+                } catch (failure) { throw error("subtitles", failure); }
             },
             suspend: function () {
                 requireState(["playing", "paused"], "suspend");
-                try { avplay.suspend(); transition("suspended"); } catch (failure) { throw error("suspend"); }
+                try { avplay.suspend(); transition("suspended"); } catch (failure) { throw error("suspend", failure); }
             },
             restore: function () {
                 requireState(["suspended"], "restore");
-                try { avplay.restore(); transition("paused"); } catch (failure) { throw error("restore"); }
+                try { avplay.restore(); transition("paused"); } catch (failure) { throw error("restore", failure); }
             }
         };
     }
-    return { create: create };
+    return { create: create, nativeErrorCode: nativeErrorCode, operationCode: operationCode };
 }));

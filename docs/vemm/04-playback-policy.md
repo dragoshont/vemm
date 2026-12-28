@@ -112,6 +112,12 @@ Stats for nerds may show mode, reason, fallback and evidence class. It must not
 show account/server tokens, private origins, titles in routine logs, DUIDs,
 certificate paths or raw native exception strings.
 
+Playback errors show the fixed `avplay-*` operation and, when recognized, the
+exact allowlisted Samsung/WebAPI name as diagnostic data. Reconnect keeps that
+cause for its eventual failure panel without changing connection-versus-file
+classification or the localized reconnect/error copy. Native messages, unknown
+names and title/origin/URL-shaped records are never copied into these fields.
+
 Developer mode persists only fixed event codes, allowlisted app/native error
 codes and scopes, numeric HTTP status and a timestamp. It never stores messages,
 stacks, filenames, URLs or media names. The newest 50 records fit within 16 KiB

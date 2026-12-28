@@ -13,14 +13,15 @@
     var events = ["app-error", "status-error", "uncaught-error", "unhandled-rejection"];
     var codes = ["cancelled", "unavailable", "identity-mismatch", "bad-language", "network", "http", "timeout",
         "no-data", "no-media", "unsupported", "redirect", "response-limit", "cancel-failed",
-        "avplay-open", "avplay-close", "avplay-prebuffer", "avplay-prepare", "avplay-prepare-timeout",
+        "avplay-open", "avplay-close", "avplay-prebuffer", "avplay-prepare", "avplay-prepare-timeout", "avplay-prepare-close-timeout",
         "avplay-resume", "avplay-play", "avplay-pause", "avplay-stop", "avplay-stream", "avplay-seek",
         "avplay-seek-timeout", "avplay-tracks", "avplay-track-selection", "avplay-subtitles",
         "avplay-suspend", "avplay-restore"];
     var reasons = ["PLAYER_ERROR_CONNECTION_FAILED", "PLAYER_ERROR_NOT_SUPPORTED_FILE",
         "PLAYER_ERROR_NOT_SUPPORTED_FORMAT", "PLAYER_ERROR_INVALID_STATE", "PLAYER_ERROR_INVALID_OPERATION",
         "PLAYER_ERROR_INVALID_PARAMETER", "PLAYER_ERROR_INVALID_URI", "PLAYER_ERROR_NO_SUCH_FILE",
-        "PLAYER_ERROR_SEEK_FAILED"];
+        "PLAYER_ERROR_SEEK_FAILED", "PLAYER_ERROR_GENEREIC", "TypeMismatchError", "NotSupportedError",
+        "InvalidValuesError", "InvalidAccessError", "InvalidStateError", "UnknownError"];
     var scopes = ["account", "server"];
     var fields = ["at", "event", "code", "status", "scope", "reason"];
 

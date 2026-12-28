@@ -37,6 +37,11 @@ dev.record(storage, { event: privateText, code: privateText, reason: privateText
     toString: function () { assert.fail("Arbitrary errors must never be converted to text"); } }, 2000);
 assert.deepStrictEqual(dev.list(storage)[1], { at: 2000, event: "app-error" });
 assert(!/synthetic\.invalid|SyntheticTitle|synthetic-secret/.test(storage.getItem("vemm-tizen-error-log")));
+dev.record(storage, { event: "status-error", code: "avplay-prepare-close-timeout", reason: "InvalidStateError",
+    message: privateText, nativeCode: privateText }, 2100);
+assert.deepStrictEqual(dev.list(storage)[2], { at: 2100, event: "status-error",
+    code: "avplay-prepare-close-timeout", reason: "InvalidStateError" },
+    "Bounded native cleanup and exact WebAPI codes remain useful without storing raw native records");
 for (var i = 0; i < 80; i += 1) {
     dev.record(storage, { event: "unhandled-rejection", code: "avplay-track-selection", status: 599,
         scope: "account", reason: "PLAYER_ERROR_NOT_SUPPORTED_FORMAT" }, 3000 + i);

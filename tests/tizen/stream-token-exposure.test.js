@@ -25,6 +25,7 @@ function nativeThat(fail) {
         },
         getDuration: function () { return 1000; }, getCurrentTime: function () { return 0; },
         seekTo: function (t, ok) { ok(); }, play: function () {}, pause: function () {},
+        sendError: function (cause) { listener.onerror(cause); },
         getTotalTrackInfo: function () { return []; }
     };
 }
@@ -37,7 +38,30 @@ async function run() {
         try { await adapter.open(URL, 0); } catch (error) { failure = error; }
         assert(failure, mode + ": open must reject");
         assert(!leaks(failure.message) && !leaks(failure.code), mode + ": the rejection must not carry the token: " + failure.message);
+        assert(!leaks(failure), mode + ": native reason/code data must not retain raw URLs or messages");
         assert(!leaks(events), mode + ": no emitted event may carry the token");
+    }
+    for (var code of ["PLAYER_ERROR_CONNECTION_FAILED", "PLAYER_ERROR_NOT_SUPPORTED_FILE", "InvalidStateError", "NotSupportedError"]) {
+        var native = nativeThat();
+        native.prepareAsync = function (success, reject) { reject({ name: code, message: URL, code: URL }); };
+        var guarded = av.create({ avplay: native });
+        await assert.rejects(guarded.open(URL, 0), function (failure) {
+            return failure.code === "avplay-prepare" && failure.nativeCode === code && failure.reason === code && !leaks(failure);
+        }, "Only the exact allowlisted native/WebAPI name is preserved, independently of raw exception data");
+        guarded.close();
+    }
+    for (var cause of ["PLAYER_ERROR_CONNECTION_FAILED " + URL, { name: URL, message: URL },
+        { name: "SyntheticTitle", message: URL }, { toString: function () { throw new Error("Must not stringify arbitrary native errors"); } }]) {
+        var runtimeEvents = [];
+        native = nativeThat();
+        guarded = av.create({ avplay: native, onEvent: function (event) { runtimeEvents.push(event); } });
+        await guarded.open(URL, 0);
+        native.sendError(cause);
+        var runtimeFailure = runtimeEvents.find(function (event) { return event.type === "error"; });
+        assert(runtimeFailure && runtimeFailure.code === "avplay-stream");
+        assert.strictEqual(runtimeFailure.nativeCode, undefined);
+        assert(!leaks(runtimeEvents) && !JSON.stringify(runtimeEvents).includes("SyntheticTitle"));
+        guarded.close();
     }
     console.log("Tizen stream-URL token exposure guard: passed");
 }

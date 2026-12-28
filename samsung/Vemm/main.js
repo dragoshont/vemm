@@ -4255,7 +4255,7 @@
     function connectionFailure(error) {
         if (!error || error.status || error.code === "cancelled") { return false; }
         if (/^avplay-/.test(String(error.code || "")) && error.code !== "avplay-prepare-timeout") {
-            return error.reason === "PLAYER_ERROR_CONNECTION_FAILED";
+            return (error.nativeCode || error.reason) === "PLAYER_ERROR_CONNECTION_FAILED";
         }
         return true;
     }
@@ -4297,8 +4297,10 @@
     function reconnectPlayer(detail, pause) {
         var owner = player;
         if (!owner || playerClosing) { return; }
+        detail = typeof detail === "string" ? { message: detail } : detail || {};
+        logError("app-error", detail);
         cancelReconnect();
-        if (reconnectOpens >= RECONNECT_REOPENS) { showPlayerError({ message: detail }); return; }
+        if (reconnectOpens >= RECONNECT_REOPENS) { showPlayerError(detail); return; }
         if (!reconnectOpens) { reconnectSince = Date.now(); }
         var client = playerClient;
         setBufferRing(true);
@@ -4321,7 +4323,8 @@
                 reconnect = null;
                 if (player !== owner || playerClosing) { return; }
                 showReconnecting(false);
-                showPlayerError(new Error(translate("Plex could not be reached. Check the network and retry.")));
+                showPlayerError({ message: translate("Plex could not be reached. Check the network and retry."),
+                    code: detail.code, nativeCode: detail.nativeCode, reason: detail.reason });
             }
         });
         reconnect.start(pause);
@@ -4363,6 +4366,12 @@
         panel.setAttribute("role", "alertdialog");
         panel.appendChild(element("h2", "", translate("Playback problem")));
         panel.appendChild(element("p", "help-text", message));
+        var nativeApi = window.VemmAvplay;
+        var operation = nativeApi && nativeApi.operationCode && nativeApi.operationCode(error && error.code);
+        var nativeCode = nativeApi && nativeApi.nativeErrorCode &&
+            nativeApi.nativeErrorCode(error && (error.nativeCode || error.reason));
+        var diagnostic = [operation, nativeCode].filter(Boolean).join(" / ");
+        if (diagnostic) { panel.appendChild(element("p", "help-text playback-native-code", diagnostic)); }
         button(panel, "Retry playback", function () {
             recoverPlayer(false);
         });
@@ -5589,8 +5598,10 @@
                     setStatus("Couldn't return to where you left off. Playing from the start.");
                     showHud();
                 } else if (event.type === "error") {
-                    if (event.reason === "PLAYER_ERROR_CONNECTION_FAILED") { reconnectPlayer(event.detail); }
-                    else { showPlayerError({ message: event.detail }); }
+                    var nativeFailure = { message: event.detail, code: event.code === undefined ? "avplay-stream" : event.code,
+                        nativeCode: event.nativeCode, reason: event.reason };
+                    if ((event.nativeCode || event.reason) === "PLAYER_ERROR_CONNECTION_FAILED") { reconnectPlayer(nativeFailure); }
+                    else { showPlayerError(nativeFailure); }
                 } else if (event.type === "ended") {
                     finishEpisode();
                 }
@@ -5638,7 +5649,7 @@
                 // It does not count as a try that played, and the next one waits a little.
                 if (reopened && connectionFailure(error)) {
                     reconnectOpens = Math.max(0, reconnectOpens - 1);
-                    reconnectPlayer(errorText(error), 3000);
+                    reconnectPlayer(error, 3000);
                 } else { showPlayerError(error); }
             });
         } catch (error) {

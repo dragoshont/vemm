@@ -104,7 +104,11 @@ function playerFixture(trackOptions) {
     window.URL.revokeObjectURL = function () {};
     window.VemmSubtitles = require("../../samsung/Vemm/js/subtitles.js");
     window.PlexApi = { ratingBadges: function () { return []; } };
-    window.VemmAvplay = { create: function (options) { adapters += 1; callbacks.avplay = options; return {}; } };
+    window.VemmAvplay = {
+        create: function (options) { adapters += 1; callbacks.avplay = options; return {}; },
+        nativeErrorCode: require("../../samsung/Vemm/js/avplay.js").nativeErrorCode,
+        operationCode: require("../../samsung/Vemm/js/avplay.js").operationCode
+    };
     window.VemmPlayback = {
         create: function (options) {
             playerSettings.push(options.settings);
@@ -512,13 +516,21 @@ async function timingStatsAndErrors() {
         assert(app.document.querySelector(".playback-stats-position").textContent.indexOf("0:51") !== -1,
             "Stats follow the live playback position");
 
-        app.callbacks.avplay.onEvent({ type: "error", detail: "Synthetic decoder failure" });
+        app.callbacks.avplay.onEvent({ type: "error", detail: "Synthetic decoder failure", code: "avplay-stream",
+            nativeCode: "PLAYER_ERROR_NOT_SUPPORTED_FORMAT", reason: "PLAYER_ERROR_NOT_SUPPORTED_FORMAT" });
         var error = app.document.querySelector(".playback-error");
         assert(error, "A playback error owns a recovery panel");
         assert(error.querySelectorAll("button").length > 0, "The recovery panel offers actionable controls");
+        assert.strictEqual(error.querySelector(".playback-native-code").textContent,
+            "avplay-stream / PLAYER_ERROR_NOT_SUPPORTED_FORMAT", "Operation and exact native code are diagnostic data, not raw messages");
         assert(Array.prototype.some.call(error.querySelectorAll("button"), function (button) {
             return /back/i.test(button.textContent);
         }), "The recovery panel always offers Back");
+        var privateCode = "https://pms.synthetic.invalid/SyntheticTitle?X-Plex-Token=synthetic-secret";
+        app.callbacks.avplay.onEvent({ type: "error", detail: "Synthetic decoder failure",
+            code: privateCode, nativeCode: privateCode, reason: privateCode });
+        assert(!app.document.querySelector(".playback-error").textContent.includes("synthetic-secret"));
+        assert(!app.document.querySelector(".playback-native-code"), "Title/URL-shaped code data is not displayed");
     } finally { app.dom.window.close(); }
 }
 
@@ -969,6 +981,8 @@ async function theWaitGivesUpWithARetry() {
         assert(problem(app), "After the limit the viewer gets a clear message");
         assert(app.clock.now >= 120000 && app.clock.now < 140000, "after about two minutes, not sooner or later: " + app.clock.now);
         assert(/could not be reached/.test(problem(app).textContent), "that says the server could not be reached");
+        assert.strictEqual(problem(app).querySelector(".playback-native-code").textContent,
+            "avplay-stream / PLAYER_ERROR_CONNECTION_FAILED", "Reconnect exhaustion retains the safe native cause and operation");
         assert(!reconnecting(app), "The reconnecting note is gone");
         assert.strictEqual(app.starts(), 1, "Nothing was restarted meanwhile");
         assert.strictEqual(app.nextReconnect(), null, "and no further tries run");
