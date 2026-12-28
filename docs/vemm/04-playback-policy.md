@@ -105,13 +105,24 @@ Nonfinite, fractional or out-of-range native integer amounts are not submitted.
 
 Samsung's [AVPlay reference](https://developer.samsung.com/smarttv/develop/api-references/samsung-product-api-references/avplay-api.html)
 documents a four-second time minimum and deprecates byte units from Tizen 5.0.
-The existing 0.5/1-second choices reflect narrower older-TV observations, not
-universal API support: 0.5 seconds uses an estimated byte amount with the existing
-384 KiB floor, and refusal follows the visible fallback above. A saved legacy
+The existing 0.5/1-second choices are historical configured/reported values to
+investigate, not supported native API facts. A 0.5-second choice requests an
+estimated byte amount with the existing 384 KiB floor; the readout shows those
+bytes, not a subsecond native time promise. Refusal follows the visible fallback
+above. A saved legacy
 0.1-second choice loads as the displayed 0.5-second choice; 0.1 is not offered.
 A successful API call is not a measurement of the native buffer or video output.
 Actual settings, sustained seeks and resource pressure still need named-model
 acceptance; defaults and buffer-sizing policy are unchanged.
+
+The preference feeds `PLAYER_BUFFER_FOR_PLAY` directly: whole-second choices
+use `PLAYER_BUFFER_SIZE_IN_SECOND`, and subsecond choices use the legacy byte
+unit. `PLAYER_BUFFER_FOR_RESUME` uses the adaptive whole-second amount. Native
+request readouts expose Play/Resume and their actual units, not a fill-time
+guarantee. The advancing-clock application startup guard is separate; there is
+no independent application timer implementing `minBuffer`. Validate the default
+request and a documented five-second developer control before historical
+subsecond cases. Five seconds is not a new UI choice or default.
 
 BIF previews retain one index and one displayed JPEG. The existing transport
 caps the index at 32 MiB and parsing at 20,000 frames; JPEG offsets must follow

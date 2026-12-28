@@ -4027,8 +4027,10 @@
         var lines = [];
         if (buffer) {
             var refused = buffer.playApplied === false || buffer.resumeApplied === false;
-            lines.push(translate("Buffer") + ": " + translate("{play} to start or seek, {resume} after a stall",
-                { play: buffer.playApplied === false ? translate("TV default") : bufferName(buffer.fallback ? 1 : buffer.play),
+            var play = buffer.fallback ? bufferName(1) : buffer.play < 1 ?
+                translate("{bytes} bytes", { bytes: buffer.playBytes }) : bufferName(buffer.play);
+            lines.push(translate("Native buffer requests") + ": " + translate("Play: {play}; Resume: {resume}",
+                { play: buffer.playApplied === false ? translate("TV default") : play,
                     resume: buffer.resumeApplied === false ? translate("TV default") : bufferName(buffer.resume) }) +
                 (refused ? " (" + translate("the TV refused the buffer setting") + ")" :
                     buffer.fallback ? " (" + translate("the TV refused {seconds} s", { seconds: buffer.play }) + ")" : ""));

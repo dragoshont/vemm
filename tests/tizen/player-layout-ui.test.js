@@ -717,11 +717,11 @@ async function bufferSizeIsChosenFromMoreAndRestartsTheStream() {
 async function refusedBufferSettingsAreVisible() {
     for (var scenario of [
         { buffer: { play: 1, resume: 3, playApplied: false, resumeApplied: false },
-            text: "TV default to start or seek, TV default after a stall" },
+            text: "Play: TV default; Resume: TV default" },
         { buffer: { play: 1, resume: 3, playApplied: true, resumeApplied: false },
-            text: "1 s to start or seek, TV default after a stall" },
+            text: "Play: 1 s; Resume: TV default" },
         { buffer: { play: 0.5, resume: 3, playApplied: true, resumeApplied: true, fallback: true },
-            text: "1 s to start or seek, 3 s after a stall (the TV refused 0.5 s)" }
+            text: "Play: 1 s; Resume: 3 s (the TV refused 0.5 s)" }
     ]) {
         var app = playerFixture({ buffer: scenario.buffer, preferences: { minBuffer: scenario.buffer.play } });
         try {
@@ -739,6 +739,26 @@ async function refusedBufferSettingsAreVisible() {
             var note = app.document.querySelector("#player-menu .help-text");
             assert(note && note.textContent.includes(scenario.text), "The buffer menu explains refusal without developer mode");
             assert.strictEqual(app.saved.length, 0, "Native refusal must not silently rewrite the viewer's preference");
+        } finally { app.dom.window.close(); }
+    }
+}
+
+async function nativeBufferReadoutsUseExactUnits() {
+    for (var scenario of [
+        { buffer: { play: 0.5, playBytes: 506813, resume: 1, playApplied: true, resumeApplied: true },
+            text: "Native buffer requests: Play: 506813 bytes; Resume: 1 s" },
+        { buffer: { play: 5, resume: 5, playApplied: true, resumeApplied: true },
+            text: "Native buffer requests: Play: 5 s; Resume: 5 s" }
+    ]) {
+        var app = playerFixture({ buffer: scenario.buffer });
+        try {
+            await app.settle();
+            app.window.VemmDevMode = require("../../samsung/Vemm/js/dev-mode.js");
+            app.window.localStorage.setItem("vemm-tizen-dev-mode", "1");
+            app.click("More");
+            app.click("Stats for nerds");
+            assert(app.document.getElementById("playback-stats").textContent.includes(scenario.text),
+                "Readouts must name native request units, not promise a subsecond native time buffer");
         } finally { app.dom.window.close(); }
     }
 }
@@ -1336,6 +1356,7 @@ async function run() {
     await previewEndsAtAndScreensaver();
     await bufferingShowsPercent();
     await bufferSizeIsChosenFromMoreAndRestartsTheStream();
+    await nativeBufferReadoutsUseExactUnits();
     await refusedBufferSettingsAreVisible();
     await moreMenuOrder();
     await seeksShowTheTargetAndNoStatus();
