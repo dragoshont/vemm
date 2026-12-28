@@ -6900,7 +6900,7 @@
     function openSettings(section) {
         retryView = null;
         section = typeof section === "string" ? section : "";
-        var focusedSetting = section && restoreView && restoreView.settingsSection === section ?
+        var focusedSetting = !pendingRestore && section && restoreView && restoreView.settingsSection === section ?
             Array.prototype.slice.call(screen.querySelectorAll("button")).indexOf(document.activeElement) : -1;
         viewGeneration += 1;
         clear(screen);

@@ -237,11 +237,47 @@ async function menuWraps() {
     t.window.close();
 }
 
+async function nestedAccountReturn() {
+    var t = boot();
+    try {
+        await t.settle();
+        t.button("Sam").click();
+        await t.settle();
+        var savedAccount = t.window.localStorage.getItem("vemm-tizen-account");
+        function downTo(label) {
+            for (var step = 0; step < 20 && t.document.activeElement.textContent !== label; step += 1) { t.press(40); }
+            assert.strictEqual(t.document.activeElement.textContent, label, "D-pad reaches " + label);
+        }
+        t.press(37);
+        assert.strictEqual(t.document.activeElement, t.account(), "Left reaches Account from Home");
+        t.press(13);
+        downTo("Settings");
+        t.press(13);
+        downTo("Privacy and data");
+        t.press(13);
+        downTo("Diagnostics");
+        t.press(13);
+        assert(t.document.querySelector(".screen-diagnostics"), "Select opens the read-only Diagnostics view");
+        t.press(10009);
+        assert.strictEqual(t.document.activeElement.textContent, "Diagnostics",
+            "Back from Diagnostics restores its row, not the first privacy action");
+        t.press(10009);
+        assert.strictEqual(t.document.activeElement.textContent, "Privacy and data");
+        t.press(10009);
+        await t.settle();
+        assert.strictEqual(t.document.activeElement, t.account(), "Leaving Settings returns to Account");
+        assert(t.document.getElementById("account-menu").hidden);
+        assert.strictEqual(t.window.localStorage.getItem("vemm-tizen-account"), savedAccount,
+            "Read-only remote navigation preserves saved sign-in");
+    } finally { t.window.close(); }
+}
+
 (async function () {
     await accountButton();
     await navigation();
     await horizontalKeepsRows();
     titleRules();
     await menuWraps();
+    await nestedAccountReturn();
     console.log("Tizen Home account/navigation tests: passed");
 }()).catch(function (error) { console.error(error); process.exitCode = 1; });
