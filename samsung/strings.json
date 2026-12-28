@@ -213,7 +213,11 @@
   "10 seconds": { "es": "10 segundos", "be": "10 секунд" },
   "Buffering {percent}%": { "es": "Almacenando en búfer {percent}%", "be": "Буферызацыя {percent}%" },
   "Minimum buffer": { "es": "Búfer mínimo", "be": "Мінімальны буфер", "ro": "Buffer minim" },
-  "Every start and seek waits this long.": { "es": "Cada inicio y salto espera este tiempo.", "be": "Кожны старт і перамотка чакаюць столькі." },
+  "Requested buffer size, not a measured wait time. The TV may use a fallback or its default.": {
+    "es": "Tamaño de búfer solicitado, no un tiempo de espera medido. El televisor puede usar un valor alternativo o el predeterminado.",
+    "be": "Запытаны памер буфера, а не вымераны час чакання. Тэлевізар можа выкарыстаць запасное значэнне або сваё значэнне па змаўчанні.",
+    "ro": "Dimensiunea solicitată a bufferului, nu un timp de așteptare măsurat. Televizorul poate folosi o valoare de rezervă sau valoarea implicită."
+  },
   "the TV refused {seconds} s": { "es": "el televisor rechazó {seconds} s", "be": "тэлевізар адхіліў {seconds} с" },
   "the TV refused the buffer setting": { "es": "el televisor rechazó el ajuste del búfer", "be": "тэлевізар адхіліў наладу буфера", "ro": "televizorul a refuzat setarea bufferului" },
   "TV default": { "es": "Valor predeterminado del televisor", "be": "Значэнне тэлевізара па змаўчанні", "ro": "Valoarea implicită a televizorului" },

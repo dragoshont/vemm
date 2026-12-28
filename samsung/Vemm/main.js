@@ -5119,10 +5119,10 @@
     function bufferName(seconds) {
         return translate("{seconds} s", { seconds: seconds });
     }
-    // One line when the minimum buffer is longer than the 1 s default.
+    // Explain requests above the 1 s default without promising a wait time.
     function bufferWarning(menu, notes) {
         if (preferences.minBuffer <= 1) { return; }
-        notes.appendChild(element("p", "help-text", translate("Every start and seek waits this long.")));
+        notes.appendChild(element("p", "help-text", translate("Requested buffer size, not a measured wait time. The TV may use a fallback or its default.")));
     }
 
     // A submenu of More: Back returns to More, on the entry that opened it.

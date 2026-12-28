@@ -709,13 +709,16 @@ async function bufferSizeIsChosenFromMoreAndRestartsTheStream() {
         await app.settle();
         app.click("More");
         app.click("Minimum buffer: 4 s");
-        assert.strictEqual(app.document.querySelector("#player-menu .help-text").textContent, "Every start and seek waits this long.",
-            "A longer wait than the default carries a one-line note");
+        assert.strictEqual(app.document.querySelector("#player-menu .help-text").textContent,
+            "Requested buffer size, not a measured wait time. The TV may use a fallback or its default.",
+            "A larger buffer request is explained without promising a wait time");
     } finally { app.dom.window.close(); }
 }
 
 async function refusedBufferSettingsAreVisible() {
     for (var scenario of [
+        { buffer: { play: 2, resume: 3, playApplied: false, resumeApplied: false },
+            text: "Play: TV default; Resume: TV default" },
         { buffer: { play: 1, resume: 3, playApplied: false, resumeApplied: false },
             text: "Play: TV default; Resume: TV default" },
         { buffer: { play: 1, resume: 3, playApplied: true, resumeApplied: false },
@@ -736,8 +739,13 @@ async function refusedBufferSettingsAreVisible() {
             app.window.localStorage.removeItem("vemm-tizen-dev-mode");
             app.click("More");
             app.click("Minimum buffer: " + scenario.buffer.play + " s");
-            var note = app.document.querySelector("#player-menu .help-text");
-            assert(note && note.textContent.includes(scenario.text), "The buffer menu explains refusal without developer mode");
+            var notes = Array.from(app.document.querySelectorAll("#player-menu .help-text")).map(function (node) {
+                return node.textContent;
+            });
+            assert(notes.some(function (note) { return note.includes(scenario.text); }),
+                "The buffer menu explains refusal without developer mode");
+            assert(!notes.includes("Every start and seek waits this long."),
+                "A refused buffer request cannot promise a start or seek wait");
             assert.strictEqual(app.saved.length, 0, "Native refusal must not silently rewrite the viewer's preference");
         } finally { app.dom.window.close(); }
     }
@@ -746,11 +754,13 @@ async function refusedBufferSettingsAreVisible() {
 async function nativeBufferReadoutsUseExactUnits() {
     for (var scenario of [
         { buffer: { play: 0.5, playBytes: 506813, resume: 1, playApplied: true, resumeApplied: true },
-            text: "Native buffer requests: Play: 506813 bytes; Resume: 1 s" },
+            minBuffer: 0.5, text: "Native buffer requests: Play: 506813 bytes; Resume: 1 s" },
         { buffer: { play: 5, resume: 5, playApplied: true, resumeApplied: true },
-            text: "Native buffer requests: Play: 5 s; Resume: 5 s" }
+            minBuffer: 1, text: "Native buffer requests: Play: 5 s; Resume: 5 s" },
+        { buffer: { play: 4, resume: 10, playApplied: true, resumeApplied: true },
+            minBuffer: 4, text: "Native buffer requests: Play: 4 s; Resume: 10 s" }
     ]) {
-        var app = playerFixture({ buffer: scenario.buffer });
+        var app = playerFixture({ buffer: scenario.buffer, preferences: { minBuffer: scenario.minBuffer } });
         try {
             await app.settle();
             app.window.VemmDevMode = require("../../samsung/Vemm/js/dev-mode.js");
@@ -759,6 +769,18 @@ async function nativeBufferReadoutsUseExactUnits() {
             app.click("Stats for nerds");
             assert(app.document.getElementById("playback-stats").textContent.includes(scenario.text),
                 "Readouts must name native request units, not promise a subsecond native time buffer");
+            app.click("Close");
+            app.window.localStorage.removeItem("vemm-tizen-dev-mode");
+            app.click("More");
+            app.click("Minimum buffer: " + scenario.minBuffer + " s");
+            var notes = app.document.querySelector("#player-menu").textContent;
+            assert(!notes.includes("Every start and seek waits this long."),
+                "Accepted requests, including unequal Play/Resume amounts, are not measured wait times");
+            assert(!notes.includes("TV default"), "Accepted requests must not be reported as refused");
+            if (scenario.minBuffer > 1) {
+                assert(notes.includes("Requested buffer size, not a measured wait time."),
+                    "Accepted requests retain truthful buffer help");
+            }
         } finally { app.dom.window.close(); }
     }
 }

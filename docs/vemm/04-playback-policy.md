@@ -119,6 +119,8 @@ play and resume acceptance separately and clears the preceding open's fallback.
 A rejected play setting retains the existing one-second retry; if that or the
 resume setting is refused, the buffer menu and developer stats say **TV default**,
 not the requested seconds. Native refusal does not rewrite saved preferences.
+The minimum-buffer helper describes a request, not a measured start or seek wait;
+it allows for native fallback or defaults even when the configured value is larger.
 Nonfinite, fractional or out-of-range native integer amounts are not submitted.
 
 Samsung's [AVPlay reference](https://developer.samsung.com/smarttv/develop/api-references/samsung-product-api-references/avplay-api.html)

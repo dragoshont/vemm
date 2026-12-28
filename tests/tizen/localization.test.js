@@ -45,7 +45,8 @@ context.VemmI18n.setLanguage("ro");
     "Playback options", "Playback", "Information", "Music queue", "Markers", "Audio and subtitles",
     "Subtitle timing", "Stats for nerds", "Quality and version", "Info", "Previous track", "Next track",
     "Shuffle / On or off", "Repeat / Off, one, all", "Stop and return to details", "Close menu",
-    "Up / Down: Move · OK: Select · Back: Close", "Back closes this menu and returns focus to More.", "More"
+    "Up / Down: Move · OK: Select · Back: Close", "Back closes this menu and returns focus to More.", "More",
+    "Requested buffer size, not a measured wait time. The TV may use a fallback or its default."
 ].forEach(function (text) {
     assert(context.VemmI18n.has(text), "Romanian menu translation is missing: " + text);
     assert.notStrictEqual(context.VemmI18n.text(text), text);
