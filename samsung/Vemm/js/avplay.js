@@ -18,6 +18,7 @@
         var timer = null;
         var listener = null;
         var clock = null;
+        var subtitleOutput = null;
 
         function notify(type, detail, reason) { emit({ type: type, state: state, position: position, duration: duration, detail: detail, reason: reason }); }
         function transition(next) { state = next; notify("state"); }
@@ -71,6 +72,13 @@
         function stopClock() {
             if (clock !== null) { clearInterval(clock); clock = null; }
         }
+        function applySubtitleOutput() {
+            if (!subtitleOutput) { return; }
+            if (subtitleOutput.enabled && subtitleOutput.index !== null) {
+                avplay.setSelectTrack("TEXT", subtitleOutput.index);
+            }
+            avplay.setSilentSubtitle(!subtitleOutput.enabled);
+        }
         // AVPlay's first time event comes about 0.5 s after its clock starts (2018 TV: the clock ran 33 ms after
         // play() on a direct MP4 and 250 ms after it on a conversion), and a pause before the clock runs throws.
         // So after play() the clock is read every 40 ms; its first rise is reported as that first time event.
@@ -108,6 +116,7 @@
             mode = mode || {};
             if (!avplay) { return Promise.reject(new Error("Samsung AVPlay is unavailable. Use an authorized Samsung TV runtime.")); }
             close();
+            subtitleOutput = mode.subtitles || null;
             if (!/^https?:\/\//.test(url) || /[\r\n]/.test(url)) {
                 return Promise.reject(new Error("The playback URL is invalid."));
             }
@@ -196,7 +205,7 @@
                                 // the caller starts again in the ordinary way.
                                 if (mode.hold && !resumed) { failed("resume"); return; }
                                 try {
-                                    if (!mode.hold) { avplay.play(); }
+                                    if (!mode.hold) { avplay.play(); applySubtitleOutput(); }
                                     // Prepared at the offset, AVPlay reports 0 until it plays.
                                     position = Math.max(resumed ? offset : 0, Math.round(Number(avplay.getCurrentTime()) || 0));
                                     clearTimeout(timer);
@@ -314,7 +323,11 @@
             },
             play: function () {
                 requireState(["paused", "ready"], "play");
-                try { avplay.play(); } catch (failure) { throw error("play"); }
+                try {
+                    var held = state === "ready";
+                    avplay.play();
+                    if (held) { applySubtitleOutput(); }
+                } catch (failure) { throw error("play"); }
                 transition("playing");
                 watchClock();
             },
@@ -341,7 +354,10 @@
             },
             subtitles: function (enabled) {
                 requireState(["playing", "paused"], "change subtitles");
-                try { avplay.setSilentSubtitle(!enabled); } catch (failure) { throw error("subtitles"); }
+                try {
+                    avplay.setSilentSubtitle(!enabled);
+                    if (subtitleOutput) { subtitleOutput.enabled = !!enabled; }
+                } catch (failure) { throw error("subtitles"); }
             },
             suspend: function () {
                 requireState(["playing", "paused"], "suspend");

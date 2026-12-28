@@ -4337,7 +4337,8 @@
             audioId: settings.audioId,
             subtitleId: settings.subtitleId,
             paused: wantsPause(),
-            subtitleSidecar: settings.subtitleSidecar
+            subtitleSidecar: settings.subtitleSidecar,
+            nativeSubtitleIndex: settings.nativeSubtitleIndex
         };
         if (settings.overlaySubtitle && externalCues) { tracks.cues = externalCues; }
         stopPlayer(function () { startPlayer(item, client, position, settings.mediaIndex, tracks); });
@@ -5239,6 +5240,7 @@
             subtitleId: trackOptions ? trackOptions.subtitleId : undefined,
             overlaySubtitle: !!(trackOptions && trackOptions.cues),
             subtitleSidecar: !!(trackOptions && trackOptions.subtitleSidecar),
+            nativeSubtitleIndex: trackOptions && trackOptions.nativeSubtitleIndex,
             paused: !!(trackOptions && trackOptions.paused),
             profile: directPlayProfile(), directPlay: preferences.directPlay,
             minBuffer: preferences.minBuffer, mbps: (recentSpeed() || {}).mbps
@@ -5317,7 +5319,8 @@
             var remembered = rememberedTracks(item, mediaIndex);
             if (remembered) {
                 var own = trackOptions || {};
-                trackOptions = { audioId: remembered.audioId, subtitleId: remembered.subtitleId, cues: own.cues, paused: own.paused };
+                trackOptions = { audioId: remembered.audioId, subtitleId: remembered.subtitleId, cues: own.cues,
+                    subtitleSidecar: own.subtitleSidecar, nativeSubtitleIndex: own.nativeSubtitleIndex, paused: own.paused };
             }
         }
         var settings = playbackSettings(offset, mediaIndex, trackOptions);
@@ -5555,7 +5558,7 @@
                         }
                     }
                 } else if (event.type === "subtitle") {
-                    if (externalCues) { return; }
+                    if (externalCues || !ownPlayer.subtitlesEnabled()) { return; }
                     var text = document.getElementById("subtitle-text");
                     if (text) {
                         text.textContent = window.VemmSubtitles.clean(event.detail.text);
@@ -5841,7 +5844,7 @@
         }
     }
 
-    function reloadTracks(audioId, subtitleId, cues, subtitleSidecar) {
+    function reloadTracks(audioId, subtitleId, cues, subtitleSidecar, nativeSubtitleIndex) {
         if (!player) { return; }
         var item = playerItem;
         var client = playerClient;
@@ -5853,6 +5856,7 @@
             subtitleId: subtitleId !== undefined && String(subtitleId) !== String(now.subtitleId) ? subtitleId : undefined
         });
         var options = { audioId: audioId, subtitleId: subtitleId, paused: wantsPause(),
+            nativeSubtitleIndex: nativeSubtitleIndex,
             subtitleSidecar: cues ? (subtitleSidecar === undefined ?
                 playerSettings.subtitleSidecar : !!subtitleSidecar) : false };
         if (cues) { options.cues = cues; }
@@ -6019,13 +6023,16 @@
             matching.forEach(function (stream) {
                 var label = stream.displayTitle || stream.language || stream.codec || String(stream.id);
                 var choice = button(menu, label, function () {
-                    if (type === "audio") { reload(stream.id, current.subtitleId, externalCues); }
+                    if (type === "audio") {
+                        reload(stream.id, current.subtitleId, externalCues, playerSettings.subtitleSidecar,
+                            playerSettings.nativeSubtitleIndex);
+                    }
                     else { reload(current.audioId, stream.id); }
                 });
                 subList(choice, false, true);
                 choice.setAttribute("aria-pressed", String(type === "audio" ?
                     String(current.audioId) === String(stream.id) :
-                    !externalCues && String(current.subtitleId) === String(stream.id)));
+                    !externalCues && !player.subtitlesEnabled() && String(current.subtitleId) === String(stream.id)));
                 if (type === "subtitle" && ["srt", "subrip", "webvtt"].indexOf(stream.codec) !== -1) {
                     subList(button(menu, translate("Text overlay / {track}", { track: label }), function () {
                         useTextOverlay(stream, current.audioId);
@@ -6061,7 +6068,7 @@
             cycleAppearance("Text background", "subtitleBackground", ["off", "on"], backgroundName);
         }
         button(menu, "Subtitles off", function () { reload(current.audioId, 0); })
-            .setAttribute("aria-pressed", String(!current.subtitleId && !externalCues));
+            .setAttribute("aria-pressed", String(!current.subtitleId && !externalCues && !player.subtitlesEnabled()));
         var other = languageNames.filter(function (name) { return name !== preferred; });
         if (!language && preferred && other.length) {
             subList(button(menu, "Other languages", function () { openTracks(type, "__other_languages"); }, false, "language"));
@@ -6082,13 +6089,29 @@
         try {
             player.tracks().forEach(function (track) {
                 if (track.type !== "AUDIO" && track.type !== "TEXT") { return; }
-                subList(button(nativeTracks, translate("Samsung {type} track {number}", { type: translate(track.type), number: track.index }), function () {
+                var nativeChoice = subList(button(nativeTracks, translate("Samsung {type} track {number}", { type: translate(track.type), number: track.index }), function () {
                     try {
                         player.selectTrack(track.type, track.index);
-                        if (track.type === "TEXT") { player.subtitles(true); }
+                        if (track.type === "TEXT") {
+                            player.subtitles(true);
+                            playerSettings.nativeSubtitleIndex = track.index;
+                            subtitleSearchGeneration += 1;
+                            externalCues = null;
+                            playerSettings.overlaySubtitle = false;
+                            playerSettings.subtitleSidecar = false;
+                            if (subtitleTimer !== null) { clearTimeout(subtitleTimer); subtitleTimer = null; }
+                            var text = document.getElementById("subtitle-text");
+                            if (text) { text.textContent = ""; }
+                            closeSubtitleTiming();
+                            openTracks(type, language);
+                        }
                         setStatus("Samsung track selected. Verify the output on this model.");
                     } catch (error) { showPlayerError(error); }
                 }), false, true);
+                if (track.type === "TEXT") {
+                    nativeChoice.setAttribute("aria-pressed",
+                        String(player.subtitlesEnabled() && playerSettings.nativeSubtitleIndex === track.index));
+                }
             });
         } catch (error) { menu.appendChild(element("p", "inline-error", errorText(error))); }
         if (nativeTracks.querySelectorAll("button").length) {
@@ -6112,6 +6135,7 @@
             var client = playerClient;
             var position = player.snapshot().position;
             var tracks = { audioId: playerSettings.audioId, subtitleId: playerSettings.subtitleId, cues: externalCues,
+                nativeSubtitleIndex: playerSettings.nativeSubtitleIndex, subtitleSidecar: playerSettings.subtitleSidecar,
                 paused: wantsPause() };
             preferences.quality = quality;
             stopPlayer(function () { startPlayer(item, client, position, version, tracks); });

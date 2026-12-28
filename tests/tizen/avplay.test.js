@@ -25,7 +25,7 @@ function fake() {
         pause: function () { calls.push("pause"); state = "PAUSED"; },
         getTotalTrackInfo: function () { return [{ type: "AUDIO", index: 0 }]; },
         setSelectTrack: function (type, index) { calls.push(type + index); },
-        setSilentSubtitle: function () {},
+        setSilentSubtitle: function (silent) { calls.push("silent:" + silent); },
         send: function (type, value) { listener[type](value); }
     };
 }
@@ -39,7 +39,10 @@ async function run() {
     var events = [];
     var adapter = av.create({ avplay: native, onEvent: function (event) { events.push(event); } });
     assert.strictEqual(native.calls.length, 0, "Constructing the adapter must not play");
-    await adapter.open("https://synthetic.invalid/stream", 5000);
+    await adapter.open("https://synthetic.invalid/stream", 5000, false, null,
+        { subtitles: { enabled: false, index: null } });
+    assert(native.calls.indexOf("silent:true") > native.calls.indexOf("play"),
+        "Native captions are silenced as soon as the ordinary stream can accept the setting");
     assert.strictEqual(adapter.snapshot().state, "playing");
     assert.strictEqual(adapter.snapshot().position, 5000, "The first timeline must use the native resume position");
     adapter.pause();
@@ -200,12 +203,14 @@ async function run() {
     native.getDuration = function () { return native.getState() === "PLAYING" ? 100000 : 0; };
     native.seekTo = function (target, success) { success(); };
     adapter = av.create({ avplay: native });
-    await adapter.open("https://synthetic.invalid/stream", 45000, false, null, { prebuffer: true, hold: true });
+    await adapter.open("https://synthetic.invalid/stream", 45000, false, null,
+        { prebuffer: true, hold: true, subtitles: { enabled: false, index: null } });
     assert.deepStrictEqual(native.calls.slice(0, 3), ["open", "PREBUFFER_MODE=45000", "prepareAsync"]);
     assert(!native.calls.includes("play"), "A held start does not play");
     assert.deepStrictEqual(adapter.snapshot(), { state: "ready", position: 45000, duration: 0 },
         "It reports the resume point, not the 0 AVPlay reports before playing");
     adapter.play();
+    assert(native.calls.includes("silent:true"), "Activating a held stream must also apply native subtitle ownership");
     assert.strictEqual(adapter.snapshot().state, "playing", "play() starts the held stream");
     native.send("oncurrentplaytime", 45500);
     assert.strictEqual(adapter.snapshot().duration, 100000, "The duration is read once AVPlay has one");
@@ -235,6 +240,13 @@ async function run() {
     native.send("oncurrentplaytime", 90500);
     await reopening;
     assert.strictEqual(adapter.snapshot().position, 90500);
+    adapter.close();
+    native = fake();
+    adapter = av.create({ avplay: native });
+    await adapter.open("https://synthetic.invalid/stream", 0, false, null,
+        { subtitles: { enabled: true, index: 7 } });
+    assert(native.calls.includes("TEXT7") && native.calls.includes("silent:false"),
+        "A replacement restores the actual explicit device index before accepting its captions");
     adapter.close();
     native = fake();
     native.setStreamingProperty = function () {};

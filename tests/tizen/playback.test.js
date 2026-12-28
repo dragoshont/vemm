@@ -12,13 +12,15 @@ function rig() {
     var position = 0;
     var adapter = {
         snapshot: function () { return { state: state, position: position, duration: item.duration }; },
-        open: function (url, offset, paused) {
-            calls.push(["open", url, offset, paused]);
+        open: function (url, offset, paused, buffer, mode) {
+            calls.push(["open", url, offset, paused, mode]);
             position = offset;
             state = paused ? "paused" : "playing";
             return Promise.resolve();
         },
         close: function () { calls.push(["close"]); state = "idle"; },
+        subtitles: function (enabled) { calls.push(["subtitles", enabled]); },
+        selectTrack: function (type, index) { calls.push(["track", type, index]); },
         pause: function () { state = "paused"; },
         play: function () { state = "playing"; },
         seek: function (target) { position = target; return Promise.resolve(target); }
@@ -137,6 +139,14 @@ async function run() {
     assert.strictEqual(test.calls.length, 0, "Browsing/session construction must not mutate progress");
     await session.start();
     await Promise.resolve();
+    assert.deepStrictEqual(test.calls.find(function (call) { return call[0] === "open"; })[4].subtitles,
+        { enabled: false, index: null }, "A video open must explicitly silence unsolicited native captions");
+    assert.strictEqual(session.subtitlesEnabled(), false);
+    session.selectTrack("TEXT", 7);
+    session.subtitles(true);
+    assert.strictEqual(session.subtitlesEnabled(), true, "Only a successful explicit device choice owns native cues");
+    session.subtitles(false);
+    assert.strictEqual(session.subtitlesEnabled(), false);
     var initialReport = test.calls.filter(function (call) { return call[0] === "timeline"; })[0];
     assert(initialReport && initialReport[2] === "playing",
         "An ordinary startup must send a playing state in its initial timeline request");
@@ -216,6 +226,7 @@ async function run() {
     assert(test.calls.some(function (call) { return call[0] === "timeline" && call[1] === 5000 && call[2] === "paused"; }));
     await session.seek(15000);
     await session.stop();
+    assert.strictEqual(session.subtitlesEnabled(), false, "A stopped session cannot own native subtitle output");
     var negotiated = rig();
     negotiated.client.request = function () {
         return Promise.resolve({ generalDecisionCode: 1001, Metadata: [{ Media: [{
@@ -799,7 +810,8 @@ async function run() {
     session = playback.create({ client: test.client, adapter: test.adapter, item: item, settings: { offset: 5000 } });
     await session.prepare();
     assert.deepStrictEqual(test.kinds(), ["decision", "open"], "Preparing asks PMS and opens AVPlay, nothing more");
-    assert.deepStrictEqual(test.calls[1][4], { prebuffer: true, hold: true }, "Held, and prepared at the resume point");
+    assert.deepStrictEqual(test.calls[1][4], { prebuffer: true, hold: true, subtitles: { enabled: false, index: null } },
+        "Held preparation retains the subtitle policy without playing or writing to PMS");
     assert.strictEqual(test.calls[0][1].offset, 5, "The conversion starts at the resume point");
     await session.start();
     assert.deepStrictEqual(test.kinds().slice(2, 4), ["play", "timeline"], "Start only plays it, then reports");
@@ -864,6 +876,8 @@ async function run() {
     test.adapter.snapshot = function () { return { state: reopenState, position: 0, duration: item.duration }; };
     session = playback.create({ client: test.client, adapter: test.adapter, item: item, settings: { offset: 5000 } });
     await session.start();
+    session.selectTrack("TEXT", 7);
+    session.subtitles(true);
     reopenState = "paused";
     await session.seek(200000);
     assert.deepStrictEqual(test.calls.filter(function (call) { return call[0] === "seek" || call[0] === "progress"; }), [["seek", 200000]],
@@ -881,6 +895,8 @@ async function run() {
         ["https://synthetic.invalid/video/:/transcode/universal/start.m3u8?offset=150", 150000, true],
         ["https://synthetic.invalid/video/:/transcode/universal/start.m3u8?offset=2", 2000, true]
     ], "Past its end or before its start, the conversion reopens at the target");
+    assert(reopened.every(function (call) { return call[4].subtitles.enabled && call[4].subtitles.index === 7; }),
+        "Converted-seek reopens must reapply the explicit native track, not a PMS stream id or automatic default");
     assert.strictEqual(test.kinds().filter(function (kind) { return kind === "decision"; }).length, 0, "without a new decision");
     converting = null;
     await session.seek(300000);

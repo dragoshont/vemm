@@ -26,6 +26,9 @@ async function run() {
     var state = "NONE";
     var position = 0;
     var listener;
+    var pendingSubtitleDownload = null;
+    var holdSubtitleDownload = false;
+    var refuseNativeText = false;
     // Like a 2018 TV: no pause until the clock of a newly opened stream has run (a time event).
     var clockRan = false;
     var hudTimers = new Map();
@@ -77,8 +80,12 @@ async function run() {
         },
         seekTo: function (time, success) { seekTargets.push(time); position = time; success(); },
         setStreamingProperty: function (name, value) { nativeCalls.push(name + "=" + value); },
-        getTotalTrackInfo: function () { return [{ type: "AUDIO", index: 0 }]; },
-        setSelectTrack: function () {}, setSilentSubtitle: function () {}
+        getTotalTrackInfo: function () { return [{ type: "AUDIO", index: 0 }, { type: "TEXT", index: 7 }]; },
+        setSelectTrack: function (type, index) {
+            if (refuseNativeText && type === "TEXT") { throw new Error("Synthetic track refusal"); }
+            nativeCalls.push(type + ":" + index);
+        },
+        setSilentSubtitle: function (silent) { nativeCalls.push("silent:" + silent); }
     } };
     window.fetch = function (target, options) {
         var url = new URL(target);
@@ -121,16 +128,19 @@ async function run() {
         else if (url.pathname === "/library/parts/20") {
             assert.strictEqual(options.method, "PUT");
             assert.strictEqual(url.searchParams.get("allParts"), "1");
-            assert.strictEqual(url.searchParams.get("subtitleStreamID"), "42",
-                "Only the user's explicit text-overlay pick is recorded");
+            assert(["42", "0"].includes(url.searchParams.get("subtitleStreamID")),
+                "Only the user's explicit text-overlay or Off pick is recorded");
             assert(!url.searchParams.has("audioStreamID"), "Preserve default audio when no audio switch is requested");
             container = {};
         }
         else if (url.pathname === "/library/streams/42") {
             var subtitleBytes = Buffer.from("1\n00:00:01,000 --> 00:00:02,500\nSynthetic caption");
-            return Promise.resolve({ ok: true, status: 200, body: new ReadableStream({
+            var subtitleResponse = { ok: true, status: 200, body: new ReadableStream({
                 start: function (controller) { controller.enqueue(new Uint8Array(subtitleBytes)); controller.close(); }
-            }) });
+            }) };
+            return holdSubtitleDownload ? new Promise(function (resolve) {
+                pendingSubtitleDownload = function () { resolve(subtitleResponse); };
+            }) : Promise.resolve(subtitleResponse);
         }
         else if (url.pathname === "/:/scrobble" || url.pathname === "/:/unscrobble") {
             assert.strictEqual(options.method, "GET");
@@ -1222,6 +1232,53 @@ async function run() {
         listener.oncurrentplaytime(1000);
         assert.strictEqual(subtitleOverlay.textContent, "Synthetic caption",
             "The owned external text renderer applies the selected cue at the playback position");
+        listener.onsubtitlechange(3000, "Unsolicited native cue");
+        assert.strictEqual(subtitleOverlay.textContent, "Synthetic caption");
+        click("Subtitles");
+        click("English");
+        holdSubtitleDownload = true;
+        click("Text overlay / English");
+        await settle();
+        assert(pendingSubtitleDownload, "The existing text fetch seam is held until the native choice finishes");
+        click("Device tracks");
+        refuseNativeText = true;
+        click("Samsung TEXT track 7");
+        assert.strictEqual(subtitleOverlay.textContent, "Synthetic caption",
+            "A refused device choice must leave the app renderer intact");
+        window.document.querySelector("#playback-error button:last-child").click();
+        refuseNativeText = false;
+        click("Samsung TEXT track 7");
+        var nativeOpenCount = nativeCalls.filter(function (call) { return call === "open"; }).length;
+        pendingSubtitleDownload();
+        holdSubtitleDownload = false;
+        await settle();
+        assert.strictEqual(nativeCalls.filter(function (call) { return call === "open"; }).length, nativeOpenCount,
+            "An old subtitle download cannot replace a successful native selection");
+        listener.onsubtitlechange(3000, "Explicit native caption");
+        listener.oncurrentplaytime(1500);
+        assert.strictEqual(subtitleOverlay.textContent, "Explicit native caption",
+            "A successful native selection retires the app renderer and its timed cues");
+        assert(nativeCalls.includes("TEXT:7"), "The native index is 7, not PMS stream 42");
+        assert.strictEqual(Array.from(window.document.querySelectorAll("#player-menu button")).find(function (node) {
+            return node.textContent === "Subtitles off";
+        }).getAttribute("aria-pressed"), "false");
+        assert(!window.document.getElementById("player-menu").textContent.includes("Subtitle timing"));
+        assert.strictEqual(Array.from(window.document.querySelectorAll("#player-menu button")).find(function (node) {
+            return node.textContent === "English";
+        }).getAttribute("aria-pressed"), "false", "PMS track 42 is not the active native TEXT track 7");
+        assert.strictEqual(requests.filter(function (request) {
+            return request.method === "PUT" && /^\/library\/parts\//.test(request.path);
+        }).length, 1, "A device track is never written as a PMS selection");
+        var oldSubtitleListener = listener;
+        click("Subtitles off");
+        await settle();
+        listener.oncurrentplaytime(1500);
+        await settle();
+        oldSubtitleListener.onsubtitlechange(3000, "Retired native caption");
+        listener.onsubtitlechange(3000, "Unsolicited caption after Off");
+        assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "",
+            "Off and a replacement both reject unsolicited or stale native cues");
+        assert(nativeCalls.includes("silent:true"));
         assert.strictEqual(state, "PAUSED", "It plays to its first frame and stays paused there");
         assert(/menu-icon-play/.test(window.document.querySelectorAll(".playback-controls button")[3].className));
         assert(!window.document.getElementById("playback-error"));

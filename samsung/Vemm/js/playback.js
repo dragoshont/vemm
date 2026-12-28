@@ -267,6 +267,10 @@
         var stopping = false;
         var closed = false;
         var allocated = false;
+        var nativeSubtitleIndex = typeof settings.nativeSubtitleIndex === "number" && isFinite(settings.nativeSubtitleIndex) &&
+            settings.nativeSubtitleIndex >= 0 && Math.floor(settings.nativeSubtitleIndex) === settings.nativeSubtitleIndex ?
+                settings.nativeSubtitleIndex : null;
+        var nativeSubtitlesEnabled = nativeSubtitleIndex !== null && !settings.overlaySubtitle;
         var reportChain = Promise.resolve();
         var reporting = false;
         var pendingReport = null;
@@ -311,6 +315,7 @@
         function stop() {
             if (closed || stopping) { return reportChain; }
             stopping = true;
+            nativeSubtitlesEnabled = false;
             if (interval !== null) { clearInterval(interval); interval = null; }
             var stopped = report("stopped");
             try {
@@ -339,6 +344,12 @@
                     throw error;
                 });
             });
+        }
+        function nativeOpen(url, offset, paused, mode) {
+            if (selection.kind === "video") {
+                mode.subtitles = { enabled: nativeSubtitlesEnabled, index: nativeSubtitleIndex };
+            }
+            return adapter.open(url, offset, paused, buffer, mode);
         }
         // hold: prepare without playing (see prepare()).
         function negotiate(hold) {
@@ -382,7 +393,7 @@
                 buffer = buffering(settings.minBuffer, settings.mbps, kbps);
                 // A resume prepares at the offset, where the conversion also starts: on a 2018 TV the picture
                 // came 2.2 s after Resume instead of 5.4 s (no fetch of the opening, no transcoder restart).
-                return adapter.open(url, settings.offset || 0, settings.paused, buffer, { prebuffer: prebuffer, hold: hold }).catch(function (error) {
+                return nativeOpen(url, settings.offset || 0, settings.paused, { prebuffer: prebuffer, hold: hold }).catch(function (error) {
                     if (error && error.code === "avplay-prebuffer" && !closed && !stopping) {
                         // This TV cannot prepare at an offset: convert from the start and seek once prepared.
                         prebuffer = false;
@@ -430,7 +441,7 @@
         function reopen(target) {
             selection.query.offset = Math.floor(target / 1000);
             var url = client.streamUrl("/video/:/transcode/universal/start.m3u8", selection.query);
-            return adapter.open(url, target, false, buffer, { prebuffer: true, moving: true }).then(function () {
+            return nativeOpen(url, target, false, { prebuffer: true, moving: true }).then(function () {
                 return adapter.snapshot().position;
             });
         }
@@ -504,8 +515,15 @@
                     limit: LADDER[settings.quality] ? settings.quality : "1080" };
             },
             tracks: function () { return adapter.tracks(); },
-            selectTrack: function (type, index) { adapter.selectTrack(type, index); },
-            subtitles: function (enabled) { adapter.subtitles(enabled); },
+            selectTrack: function (type, index) {
+                adapter.selectTrack(type, index);
+                if (type === "TEXT") { nativeSubtitleIndex = index; }
+            },
+            subtitles: function (enabled) {
+                adapter.subtitles(enabled);
+                nativeSubtitlesEnabled = !!enabled;
+            },
+            subtitlesEnabled: function () { return nativeSubtitlesEnabled; },
             position: function () { return lastPosition; }
         };
     }

@@ -71,6 +71,15 @@ pause once. Refusal stops native playback and rejects with `avplay-pause`;
 a refused stop is reported as `avplay-stop`, never successful playback.
 Cancellation retires the movement deadline with the owning open generation.
 
+Native subtitle output belongs to the playback session. PMS-selected subtitles
+remain burned or app-rendered; default starts and explicit Off silence AVPlay's
+automatic text track. Only a successful Device TEXT choice enables native cues,
+using its actual native index rather than a PMS stream ID. Opens, held-start
+activation and converted seeks reapply that intent. Retry, reconnect, quality
+and audio replacements retain an explicit device choice for the current title,
+never in PMS selection or per-show track memory. A successful native handoff
+retires app cues, timing and pending subtitle work; a refused handoff keeps them.
+
 Connection-speed sampling uses the Plex transport's `redirect: "error"` and
 `credentials: "omit"` rules, then verifies the exact final URL before reading.
 It reads at most 32 MiB for at most eight seconds, discards chunks after counting,

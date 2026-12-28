@@ -152,6 +152,7 @@ function playerFixture(trackOptions) {
                 part: function () { return item.Media[0].Part[0]; },
                 quality: function () { return { source: item.Media[0], stream: item.Media[0], mode: "direct", limit: "original" }; },
                 tracks: function () { return trackOptions && trackOptions.nativeTracks ? [{ type: "AUDIO", index: 0 }] : []; },
+                subtitlesEnabled: function () { return false; },
                 setSubtitleOffset: function (offset) { callbacks.subtitleOffset = offset; }
             };
         }

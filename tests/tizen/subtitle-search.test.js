@@ -156,6 +156,6 @@ run().catch(function (error) { console.error(error); process.exitCode = 1; });
 (function () {
     var mainSource = require("fs").readFileSync(require("path").join(__dirname, "../../samsung/Vemm/main.js"), "utf8");
     assert.ok(!/externalCues \? 0/.test(mainSource), "audio change must not clear the subtitle selection");
-    assert.ok(/reload\(stream\.id, current\.subtitleId, externalCues\)/.test(mainSource));
+    assert.ok(/reload\(stream\.id, current\.subtitleId, externalCues, playerSettings\.subtitleSidecar,\s*playerSettings\.nativeSubtitleIndex\)/.test(mainSource));
     assert.strictEqual((mainSource.match(/reload\(current\.audioId, 0\)/g) || []).length, 1);
 }());
