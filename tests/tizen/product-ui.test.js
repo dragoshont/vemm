@@ -1285,7 +1285,55 @@ async function run() {
         assert.strictEqual(requests.filter(function (request) {
             return request.method === "PUT" && /^\/library\/parts\//.test(request.path);
         }).length, 1, "A device track is never written as a PMS selection");
+        for (var nativeReplacement of ["Retry playback", "Quality and version"]) {
+            var beforeNativeReplacement = { requests: requests.length, calls: nativeCalls.length };
+            if (nativeReplacement === "Retry playback") {
+                listener.onerror("PLAYER_ERROR_NOT_SUPPORTED_FORMAT");
+                await settle();
+                click("Retry playback");
+            } else {
+                click("More"); click("Quality and version");
+                var otherNativeQuality = Array.from(window.document.querySelectorAll("#player-menu button")).find(function (node) {
+                    return node.getAttribute("aria-pressed") === "false";
+                });
+                assert(otherNativeQuality, "The real quality menu must expose another quality");
+                otherNativeQuality.click();
+            }
+            await settle();
+            listener.oncurrentplaytime(1500);
+            await settle();
+            var nativeReplacementDecision = requests.slice(beforeNativeReplacement.requests).find(function (request) {
+                return request.path === "/video/:/transcode/universal/decision";
+            });
+            assert(nativeReplacementDecision, nativeReplacement + " must negotiate a fresh controller");
+            assert.strictEqual(nativeReplacementDecision.query.get("subtitles"), "none",
+                nativeReplacement + " must not burn the retired PMS subtitle beside native TEXT 7");
+            assert.strictEqual(nativeReplacementDecision.query.get("subtitleStreamID"), "0");
+            assert.deepStrictEqual(nativeCalls.slice(beforeNativeReplacement.calls).filter(function (call) {
+                return /^TEXT:|^silent:/.test(call);
+            }), ["TEXT:7", "silent:false"], nativeReplacement + " must restore the exact native output owner");
+            assert(requests.slice(beforeNativeReplacement.requests).filter(function (request) {
+                return request.method === "PUT" && /^\/library\/parts\//.test(request.path);
+            }).every(function (request) { return request.query.get("subtitleStreamID") === "42"; }),
+            "Fresh negotiation must preserve the PMS selection, not write native 7 or Off");
+            listener.onsubtitlechange(3000, "Restored native caption");
+            listener.oncurrentplaytime(1700);
+            assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "Restored native caption",
+                "Fresh replacement must not resurrect the timed app renderer");
+        }
+        click("Pause / Play"); await settle();
+        assert.strictEqual(state, "PAUSED", "Return to the paused track-change journey after exercising error recovery");
+        click("Subtitles"); click("English"); click("English");
+        await settle(); listener.oncurrentplaytime(1500); await settle();
+        assert.strictEqual(requests.filter(function (request) { return /decision$/.test(request.path); }).pop()
+            .query.get("subtitles"), "burn", "An explicit PMS choice must retire the native override and restore burn-in");
+        click("Subtitles"); click("English"); click("Text overlay / English");
+        await settle(); listener.oncurrentplaytime(1500); await settle();
+        assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "Synthetic caption",
+            "Returning to app mode restores the selected overlay");
+        click("Subtitles"); click("English"); click("Device tracks"); click("Samsung TEXT track 7");
         var oldSubtitleListener = listener;
+        click("Subtitles");
         click("Subtitles off");
         await settle();
         listener.oncurrentplaytime(1500);

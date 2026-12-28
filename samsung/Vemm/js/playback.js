@@ -9,6 +9,10 @@
         return /^[0-9]+$/.test(String(value)) ? Number(value) : 0;
     }
 
+    function nativeTextIndex(value) {
+        return typeof value === "number" && isFinite(value) && value >= 0 && Math.floor(value) === value ? value : null;
+    }
+
     function unplayableFile() {
         return new Error("This file can't be played. It may be damaged or not analyzed on the Plex server.");
     }
@@ -187,8 +191,9 @@
         }
         var multipart = media.Part.length > 1;
         var tracks = resolveTracks(part, options);
-        // A text subtitle the app renders itself stays selected on PMS but is never burned in.
-        var burn = tracks.subtitleId && !options.overlaySubtitle ? tracks.subtitleId : 0;
+        // App or explicit native text leaves the PMS selection intact without burning it in.
+        var burn = tracks.subtitleId && !options.overlaySubtitle && nativeTextIndex(options.nativeSubtitleIndex) === null ?
+            tracks.subtitleId : 0;
         var profile = options.profile;
         var range = String(media.videoDynamicRange || "");
         var dolby = /dolby|dovi/i.test(range) || streams.some(function (stream) { return stream.streamType === 1 && stream.DOVIPresent; });
@@ -267,9 +272,7 @@
         var stopping = false;
         var closed = false;
         var allocated = false;
-        var nativeSubtitleIndex = typeof settings.nativeSubtitleIndex === "number" && isFinite(settings.nativeSubtitleIndex) &&
-            settings.nativeSubtitleIndex >= 0 && Math.floor(settings.nativeSubtitleIndex) === settings.nativeSubtitleIndex ?
-                settings.nativeSubtitleIndex : null;
+        var nativeSubtitleIndex = nativeTextIndex(settings.nativeSubtitleIndex);
         var nativeSubtitlesEnabled = nativeSubtitleIndex !== null && !settings.overlaySubtitle;
         var reportChain = Promise.resolve();
         var reporting = false;

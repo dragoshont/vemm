@@ -95,7 +95,11 @@ automatic text track. Only a successful Device TEXT choice enables native cues,
 using its actual native index rather than a PMS stream ID. Opens, held-start
 activation and converted seeks reapply that intent. Retry, reconnect, quality
 and audio replacements retain an explicit device choice for the current title,
-never in PMS selection or per-show track memory. A successful native handoff
+never in PMS selection or per-show track memory. Fresh plans with a validated
+native choice suppress PMS burn-in in the decision/start query only
+(`subtitles=none`, `subtitleStreamID=0`); the stored PMS/default selection is
+unchanged. Choosing app/PMS output or Off clears the native override, and a new
+title does not inherit it. A successful native handoff
 retires app cues, timing and pending subtitle work; a refused handoff keeps them.
 
 Connection-speed sampling uses the Plex transport's `redirect: "error"` and

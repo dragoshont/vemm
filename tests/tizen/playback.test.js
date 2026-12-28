@@ -181,6 +181,55 @@ async function run() {
     assert(!preferredRig.calls.some(function (call) { return call[0] === "streams"; }));
     assert.deepStrictEqual(preferredSession.selection(), { audioId: 32, subtitleId: 41, explicit: false });
     await preferredSession.stop();
+    var nativeItem = JSON.parse(JSON.stringify(preferred));
+    nativeItem.Media[0].Part[0].Stream[2].id = 42;
+    nativeItem.Media.push(JSON.parse(JSON.stringify(nativeItem.Media[0])));
+    for (var nativeSettings of [
+        { nativeSubtitleIndex: 7 },
+        { nativeSubtitleIndex: 7, audioId: 32, subtitleId: 42, quality: "720" },
+        { nativeSubtitleIndex: 7, audioId: 31, subtitleId: 42 },
+        { nativeSubtitleIndex: 0, audioId: 32, subtitleId: 42, mediaIndex: 1 }
+    ]) {
+        var nativeRig = rig();
+        var nativeSession = playback.create({ client: nativeRig.client, adapter: nativeRig.adapter,
+            item: nativeItem, settings: nativeSettings });
+        try {
+            await nativeSession.start();
+            var nativeDecision = nativeRig.calls.find(function (call) { return call[0] === "decision"; })[1];
+            assert.strictEqual(nativeDecision.subtitles, "none",
+                "A current-title native choice must suppress PMS burn across fresh/default, quality, audio and version plans");
+            assert.strictEqual(nativeDecision.subtitleStreamID, 0,
+                "Only the negotiation omits the PMS subtitle; a native index is never a PMS stream ID");
+            assert.deepStrictEqual(nativeRig.calls.find(function (call) { return call[0] === "open"; })[4].subtitles,
+                { enabled: true, index: nativeSettings.nativeSubtitleIndex });
+            assert.strictEqual(nativeSession.selection().subtitleId, 42, "Keep the original PMS selection for progress and later choices");
+            assert.strictEqual(nativeDecision.mediaIndex, nativeSettings.mediaIndex || 0);
+            assert(nativeRig.calls.filter(function (call) { return call[0] === "streams"; }).every(function (call) {
+                return call[3] === 42;
+            }), "Replacements may retain PMS 42, never write Off or native 7 to the Part");
+            assert.strictEqual(nativeRig.calls.some(function (call) { return call[0] === "streams"; }),
+                nativeSettings.subtitleId !== undefined, "A default native replacement must not write PMS selection");
+        } finally { await nativeSession.stop(); }
+    }
+    for (var invalidNativeIndex of [undefined, null, "7", -1, 7.5, NaN, Infinity]) {
+        var invalidNativePlan = playback.plan(nativeItem, { nativeSubtitleIndex: invalidNativeIndex });
+        assert.strictEqual(invalidNativePlan.query.subtitles, "burn", "Invalid native intent must not suppress the selected PMS subtitle");
+        assert.strictEqual(invalidNativePlan.query.subtitleStreamID, 42);
+    }
+    var overlayRig = rig();
+    var overlaySession = playback.create({ client: overlayRig.client, adapter: overlayRig.adapter, item: nativeItem,
+        settings: { subtitleId: 42, overlaySubtitle: true, nativeSubtitleIndex: 7 } });
+    try {
+        await overlaySession.start();
+        assert.strictEqual(overlayRig.calls.find(function (call) { return call[0] === "decision"; })[1].subtitles, "none");
+        assert.strictEqual(overlayRig.calls.find(function (call) { return call[0] === "open"; })[4].subtitles.enabled, false,
+            "Returning to app output must silence a previously retained native track");
+    } finally { await overlaySession.stop(); }
+    assert.strictEqual(playback.plan(nativeItem, { subtitleId: 42 }).query.subtitles, "burn",
+        "Returning to an explicit PMS choice restores burn-in");
+    assert.strictEqual(playback.plan(nativeItem, {}).query.subtitles, "burn",
+        "A new title/default start must not inherit another session's native ownership");
+    assert.strictEqual(playback.plan(nativeItem, { subtitleId: 0 }).query.subtitles, "none");
     var selectedAudio = JSON.parse(JSON.stringify(item));
     var selectedProfile = {
         evidence: "synthetic-profile", containers: ["mp4"], video: ["h264"], audio: ["aac", "ac3"],
@@ -886,11 +935,16 @@ async function run() {
         test.calls.push(["decision", JSON.parse(JSON.stringify(query))]);
         return Promise.resolve({ generalDecisionCode: 1001 });
     };
-    test.client.streamUrl = function (path, query) { return "https://synthetic.invalid" + path + "?offset=" + query.offset; };
+    test.client.streamUrl = function (path, query) {
+        assert.strictEqual(query.subtitles, "none", "A converted-seek URL must retain the native-only plan");
+        assert.strictEqual(query.subtitleStreamID, 0);
+        return "https://synthetic.invalid" + path + "?offset=" + query.offset;
+    };
     test.adapter.seek = function (target) { test.calls.push(["seek", target]); return Promise.resolve(target); };
     var reopenState = "playing";
     test.adapter.snapshot = function () { return { state: reopenState, position: 0, duration: item.duration }; };
-    session = playback.create({ client: test.client, adapter: test.adapter, item: item, settings: { offset: 5000 } });
+    session = playback.create({ client: test.client, adapter: test.adapter, item: nativeItem,
+        settings: { offset: 5000, subtitleId: 42, nativeSubtitleIndex: 7 } });
     await session.start();
     session.selectTrack("TEXT", 7);
     session.subtitles(true);

@@ -6181,7 +6181,7 @@
             mediaIndex: playerSettings.mediaIndex, quality: "original", profile: playerSettings.profile,
             directPlay: preferences.directPlay,
             overlaySubtitle: playerSettings.overlaySubtitle, audioId: playerSettings.audioId,
-            subtitleId: playerSettings.subtitleId }).direct;
+            subtitleId: playerSettings.subtitleId, nativeSubtitleIndex: playerSettings.nativeSubtitleIndex }).direct;
         menu.appendChild(element("p", "help-text", translate("Now playing") + ": " + modeName(current.mode) + " · " +
             qualityLabel(current.mode === "direct" ? current.source : current.stream)));
         if (preferences.directPlay === "force") {
