@@ -213,6 +213,11 @@
         // keeps twice the source.
         var copy = kind === "video" && !!COPYABLE[verdict];
         var cap = copy ? Math.max(2 * (Number(media.bitrate) || Infinity), ceiling(media)) : ceiling(media);
+        var audioCodecs = ["aac"];
+        ["ac3", "eac3"].forEach(function (codec) {
+            if (profile && profile.audio && profile.audio.indexOf(codec) !== -1) { audioCodecs.push(codec); }
+        });
+        var targetAudio = audioCodecs.join(",");
         var session = "tizen-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
         var query = {
             path: "/library/metadata/" + item.ratingKey, mediaIndex: mediaIndex, partIndex: multipart ? -1 : 0,
@@ -229,17 +234,18 @@
             session: session, "X-Plex-Session-Identifier": session,
             videoResolution: rung.width + "x" + rung.height,
             videoBitrate: Math.min(rung.bitrate, cap),
-            videoQuality: 100, audioCodec: "aac", videoCodec: "h264",
+            videoQuality: 100, audioCodec: targetAudio, videoCodec: "h264",
             subtitleStreamID: burn,
             subtitles: burn ? "burn" : "none",
             "X-Plex-Client-Profile-Name": "Generic",
-            "X-Plex-Client-Profile-Extra": "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264&audioCodec=aac)"
+            "X-Plex-Client-Profile-Extra": "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264&audioCodec=" +
+                targetAudio + "&replace=true)"
         };
         if (tracks.audioId > 0) { query.audioStreamID = tracks.audioId; }
         if (direct) {
             query["X-Plex-Client-Profile-Extra"] += "+add-direct-play-profile(type=videoProfile&protocol=http&container=" +
                 profile.containers.join(",") + "&videoCodec=" + profile.video.join(",") + "&audioCodec=" +
-                profile.audio.map(function (codec) { return codec === "dts" ? "dca" : codec; }).join(",") + ")";
+                profile.audio.map(function (codec) { return codec === "dts" ? "dca" : codec; }).join(",") + "&subtitleCodec=*)";
         }
         if (kind === "music") {
             query.protocol = "http";
