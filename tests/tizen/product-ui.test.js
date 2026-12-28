@@ -28,6 +28,7 @@ async function run() {
     var listener;
     var hudTimers = new Map();
     var scrubTimers = new Map();
+    var prepareTimers = new Map();
     var seekTargets = [];
     var hudTimerId = 100000;
     var realSetTimeout = window.setTimeout.bind(window);
@@ -35,10 +36,12 @@ async function run() {
     window.setTimeout = function (callback, delay) {
         if (delay === 300) { scrubTimers.set(++hudTimerId, callback); return hudTimerId; }
         if (delay === 5000) { hudTimers.set(++hudTimerId, callback); return hudTimerId; }
+        if (delay === 25000) { prepareTimers.set(++hudTimerId, callback); return hudTimerId; }
         return realSetTimeout(callback, delay);
     };
     window.clearTimeout = function (id) {
         if (scrubTimers.has(id)) { scrubTimers.delete(id); return; }
+        if (prepareTimers.has(id)) { prepareTimers.delete(id); return; }
         if (hudTimers.has(id)) { hudTimers.delete(id); } else { realClearTimeout(id); }
     };
     function hideHud() {
@@ -854,6 +857,96 @@ async function run() {
         assert.strictEqual(nativeCalls.filter(function (call) { return call === "open"; }).length, opens,
             "Foregrounding must never start playback automatically");
         assert(window.document.querySelector(".synopsis"), "Foreground recovery must restore fresh details");
+        var immediatePrepare = window.webapis.avplay.prepareAsync;
+        for (var cancellation of ["hidden", "return", "pagehide", "stop", "foreground", "timeout"]) {
+            for (var settlement of ["success", "failure"]) {
+                var prepares = [];
+                var callsBeforeReplacement = nativeCalls.length;
+                window.webapis.avplay.prepareAsync = function (success, failure) {
+                    prepares.push({
+                        success: function () { state = "READY"; success(); },
+                        failure: function () { state = "IDLE"; failure("PLAYER_ERROR_CONNECTION_FAILED"); }
+                    });
+                };
+                position = 0;
+                clickPlay(); await settle();
+                assert.strictEqual(prepares.length, 1, "The original native prepare must still be outstanding");
+                var retiredListener = listener;
+                click("Subtitles"); click("Subtitles off"); await settle();
+                assert.deepStrictEqual(nativeCalls.slice(callsBeforeReplacement), ["open"],
+                    "A subtitle replacement must not stop, close or reopen during native prepare");
+                if (["hidden", "return", "timeout"].includes(cancellation)) {
+                    Object.defineProperty(window.document, "hidden", { configurable: true, value: true });
+                    window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    if (cancellation !== "hidden") {
+                        Object.defineProperty(window.document, "hidden", { configurable: true, value: false });
+                        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    }
+                } else if (cancellation === "pagehide") {
+                    window.dispatchEvent(new window.Event("pagehide"));
+                    window.dispatchEvent(new window.Event("pagehide")); await settle();
+                } else if (cancellation === "stop") {
+                    click("More"); click("Stop and return to details"); await settle();
+                }
+                retiredListener.onerror("PLAYER_ERROR_CONNECTION_FAILED"); await settle();
+                assert(!window.document.getElementById("playback-error"),
+                    "A retired native error must not take ownership of the waiting replacement");
+                assert.deepStrictEqual(nativeCalls.slice(callsBeforeReplacement), ["open"],
+                    "Cancellation must join the outstanding cleanup without parallel native operations");
+                assert.strictEqual(prepareTimers.size, 1, "Joined cleanup retains one native prepare guard");
+                if (cancellation === "timeout") {
+                    var prepareGuard = Array.from(prepareTimers.values())[0];
+                    prepareTimers.clear(); prepareGuard(); await settle();
+                    var cleanupError = window.document.getElementById("playback-error");
+                    assert(cleanupError && cleanupError.textContent.includes("prepare-close-timeout"),
+                        "A lost native callback must retain a visible cleanup failure");
+                    assert(window.document.getElementById("status").classList.contains("status-error"));
+                    click("Retry playback"); await settle();
+                    assert.deepStrictEqual(nativeCalls.slice(callsBeforeReplacement), ["open"],
+                        "Retry cannot discard the native owner or open over a lost prepare callback");
+                    assert(window.document.getElementById("playback-error"),
+                        "Retry while native cleanup is unresolved must preserve the actual error");
+                }
+                prepares[0][settlement](); await settle();
+                if (cancellation === "foreground") {
+                    assert.strictEqual(prepares.length, 2,
+                        "An explicitly requested foreground subtitle replacement needs no extra Play");
+                    assert.deepStrictEqual(nativeCalls.slice(callsBeforeReplacement), ["open", "stop", "close", "open"],
+                        "Normal replacement opens only after native cleanup completes");
+                    prepares[1].success(); await settle();
+                    assert.strictEqual(state, "PLAYING", "The current foreground replacement still plays");
+                    retiredListener.onerror("PLAYER_ERROR_CONNECTION_FAILED"); await settle();
+                    assert(!window.document.getElementById("playback-error"),
+                        "An old native error must not replace the new session's UI");
+                    click("More"); click("Stop and return to details"); await settle();
+                } else {
+                    assert.strictEqual(prepares.length, 1,
+                        cancellation + " must retire the replacement across native prepare " + settlement);
+                    assert.deepStrictEqual(nativeCalls.slice(callsBeforeReplacement), ["open", "stop", "close"],
+                        "A cancelled replacement must neither reopen nor play after native settlement");
+                    assert.strictEqual(state, "NONE", "Late native settlement must complete the retained cleanup");
+                    if (cancellation === "timeout") {
+                        assert(window.document.getElementById("playback-error"),
+                            "Late native settlement must not hide a reported cleanup failure");
+                        click("Stop playback"); await settle();
+                    } else if (cancellation === "pagehide") {
+                        Object.defineProperty(window.document, "hidden", { configurable: true, value: true });
+                        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    }
+                    if (window.document.hidden) {
+                        Object.defineProperty(window.document, "hidden", { configurable: true, value: false });
+                        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    }
+                    assert.strictEqual(nativeCalls.slice(callsBeforeReplacement).filter(function (call) {
+                        return call === "open";
+                    }).length, 1, "Foreground return must not revive a cancelled playback intention");
+                    assert(window.document.querySelector(".synopsis"), "Cancellation restores details, not playback");
+                }
+                assert.strictEqual(prepareTimers.size, 0, "Native settlement must release its prepare guard");
+                window.webapis.avplay.prepareAsync = immediatePrepare;
+            }
+        }
+        console.log("Tizen host DOM pending-prepare replacements: 12 cancellation/settlement journeys passed");
         assert.strictEqual(window.localStorage.length, 3,
             "Only the device identifier, explicitly saved preferences and recent searches are stored");
         assert(window.localStorage.getItem("vemm-tizen-recent-searches"));

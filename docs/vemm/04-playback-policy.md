@@ -87,6 +87,14 @@ ownership is retained until its success/error callback, so stop/close and a
 replacement open cannot overlap that operation. A missing callback produces a
 bounded cleanup error, not permission to close the in-flight native player.
 
+A later Stop/Back, background or pagehide cancels a replacement waiting on that
+cleanup. Repeated stops join the same teardown and update its continuation;
+only the still-current session and view may continue after cleanup. Returning
+to the foreground restores details, never a cancelled replacement. An explicit
+foreground track/quality change still continues without another Play action.
+A cleanup timeout remains a visible error; late native settlement alone does
+not retry playback or discard the retained native owner.
+
 After preparation, teardown calls the documented stop operation even when
 completion left AVPlay in IDLE. If close then fails but a fresh native state
 read confirms IDLE, playback can leave that stopped session and reuse AVPlay's

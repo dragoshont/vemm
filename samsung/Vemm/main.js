@@ -44,6 +44,7 @@
     var scrubReturnFocus = null;
     var nextTimer = null;
     var playerClosing = false;
+    var playerStop = null;
     var lastAction = 0;
     var scrubTarget = null;
     var scrubRepeats = 0;
@@ -3299,7 +3300,16 @@
     }
 
     function stopPlayer(after) {
-        if (!player || playerClosing) { return Promise.resolve(); }
+        var continuation = typeof after === "function" ? after : null;
+        if (playerStop) {
+            // Retire the queued intent without releasing its native cleanup owner.
+            playerStop.after = continuation;
+            musicLoading = false;
+            return playerStop.promise;
+        }
+        if (!player) { return Promise.resolve(); }
+        var stopping = { after: continuation, generation: viewGeneration, promise: null };
+        playerStop = stopping;
         playerClosing = true;
         cancelScrub();
         subtitleSearchGeneration += 1;
@@ -3321,21 +3331,27 @@
         var client = playerClient;
         var safeToLeave = true;
         var closeFailure = null;
-        return closing.stop().then(function (metadata) { item = metadata || item; }, function (error) {
+        stopping.promise = closing.stop().then(function (metadata) { item = metadata || item; }, function (error) {
             closeFailure = error;
             safeToLeave = closing.snapshot().state === "idle";
-            if (!safeToLeave) { showPlayerError(error); }
+            if (!safeToLeave && player === closing && stopping.generation === viewGeneration) { showPlayerError(error); }
         }).then(function () {
+            if (playerStop !== stopping || player !== closing) { return; }
+            playerStop = null;
+            var current = stopping.generation === viewGeneration;
+            var next = current ? stopping.after : null;
+            stopping.after = null;
             if (!safeToLeave) { playerClosing = false; showHud(); return; }
             player = null;
             showHud();
             playerClosing = false;
             document.body.className = "";
-            if (typeof after === "function") { after(); }
-            else { renderDetail(item, client); }
-            if (typeof after !== "function") { musicQueue = null; }
-            if (closeFailure) { setStatus(errorText(closeFailure), true); }
+            if (next) { next(); }
+            else if (current) { renderDetail(item, client); }
+            if (!next) { musicQueue = null; musicLoading = false; }
+            if (closeFailure && current) { setStatus(errorText(closeFailure), true); }
         });
+        return stopping.promise;
     }
 
     function openMarkers() {
