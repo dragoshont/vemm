@@ -33,6 +33,9 @@ async function run() {
     var incompleteMetadata = false;
     var failCreate = false;
     var failClear = false;
+    var holdClear = false;
+    var completeClear;
+    var malformedProjection = false;
     var staleMove = false;
     var heldPage = null;
     var completePage;
@@ -110,6 +113,7 @@ async function run() {
             assert.strictEqual(u.searchParams.get("playlistID"), "3000");
             number += 1; order = rows.slice(); selected = 0; version = 1; shuffled = false;
             container = projection();
+            if (malformedProjection) { delete container.playQueueVersion; malformedProjection = false; }
             if (holdCreate) {
                 holdCreate = false;
                 return new Promise(function (resolve) { completeCreate = function () { resolve(response(container)); }; });
@@ -117,6 +121,16 @@ async function run() {
         } else if (u.pathname.startsWith("/playQueues/")) {
             if (options.method === "DELETE") {
                 if (failClear) { failClear = false; return Promise.resolve({ ok: false, status: 503 }); }
+                if (holdClear) {
+                    holdClear = false;
+                    return new Promise(function (resolve) {
+                        completeClear = function (failed) {
+                            if (failed) { resolve({ ok: false, status: 503 }); return; }
+                            cleared.push(u.pathname.split("/")[2]);
+                            resolve({ ok: true, status: 204 });
+                        };
+                    });
+                }
                 cleared.push(u.pathname.split("/")[2]);
                 return Promise.resolve({ ok: true, status: 204 });
             }
@@ -203,8 +217,23 @@ async function run() {
         press("Cancel", w.document.getElementById("video-queue-panel"));
         press("Play"); await settle();
         assert.strictEqual(number, 1, "Unreconciled cleanup cannot accumulate new owned queues");
+        holdClear = true;
         press("Retry", w.document.getElementById("video-queue-panel")); await settle();
+        press("Play"); await settle();
+        assert(w.document.querySelector('#video-queue-panel[role="dialog"]'),
+            "Pending video retirement is loading, not a terminal cleanup failure");
+        var pendingDeletes = calls.filter(function (call) { return call.method === "DELETE"; }).length;
+        press("Play"); await settle();
+        assert.strictEqual(calls.filter(function (call) { return call.method === "DELETE"; }).length, pendingDeletes);
+        assert.strictEqual(number, 1, "A waiting Play action cannot create until owned cleanup completes");
+        press("Cancel", w.document.getElementById("video-queue-panel"));
+        press("Play"); await settle();
+        assert(w.document.querySelector('#video-queue-panel[role="dialog"]'), "A fresh Play can rejoin pending retirement");
+        assert.strictEqual(calls.filter(function (call) { return call.method === "DELETE"; }).length, pendingDeletes);
+        press("Cancel", w.document.getElementById("video-queue-panel"));
+        completeClear(); await settle();
         assert(cleared.includes("1"), w.document.querySelector(".screen").textContent + " / " + JSON.stringify(calls.slice(-6).map(function (call) { return [call.path, call.method]; })));
+        assert.strictEqual(number, 1, "Cancelling a waiting Play cannot resume creation after cleanup drains");
         press("Back"); await settle();
         press(playlist.title); await settle();
         press("Playlist items"); await settle();
@@ -264,6 +293,48 @@ async function run() {
         Object.defineProperty(w.document, "hidden", { configurable: true, value: false });
         w.document.dispatchEvent(new w.Event("visibilitychange")); await settle();
         assert.strictEqual(state, "NONE", "Foreground recovery never autoplays");
+        press("Back"); await settle(); press(playlist.title); await settle();
+        malformedProjection = true; failClear = true;
+        var beforeMalformed = calls.filter(function (call) { return call.method === "DELETE"; }).length;
+        press("Play playlist"); await settle();
+        var malformedId = String(number);
+        assert(!cleared.includes(malformedId), "A failed malformed-queue cleanup cannot replay automatically");
+        assert.strictEqual(calls.filter(function (call) { return call.method === "DELETE"; }).length, beforeMalformed + 1);
+        holdClear = true;
+        press("Retry", w.document.getElementById("video-queue-panel")); await settle();
+        press("Play playlist"); await settle();
+        assert(w.document.querySelector('#video-queue-panel[role="dialog"]'));
+        pendingDeletes = calls.filter(function (call) { return call.method === "DELETE"; }).length;
+        press("Play playlist"); await settle();
+        assert.strictEqual(calls.filter(function (call) { return call.method === "DELETE"; }).length, pendingDeletes,
+            "Repeated starts cannot replay the cleanup-only owner's in-flight close");
+        completeClear(); await settle();
+        assert(cleared.includes(malformedId));
+        assert.strictEqual(number, Number(malformedId) + 1, "One still-owned explicit Play continues after successful retirement");
+        assert.strictEqual(state, "PLAYING");
+        holdClear = true;
+        press("More"); press("Stop and return to details"); await settle();
+        press("Play"); await settle();
+        assert(w.document.querySelector('#video-queue-panel[role="dialog"]'));
+        var beforeFailedRetirement = number;
+        completeClear(true); await settle();
+        assert(w.document.querySelector('#video-queue-panel[role="alertdialog"]'), "A terminal cleanup refusal remains visible");
+        assert.strictEqual(number, beforeFailedRetirement, "Failed retirement cannot continue into a new POST");
+        press("Retry", w.document.getElementById("video-queue-panel")); await settle();
+        press("Back"); await settle(); press(playlist.title); await settle();
+        press("Play playlist"); await settle();
+        holdClear = true;
+        press("More"); press("Stop and return to details"); await settle();
+        press("Play"); await settle();
+        var beforeHiddenRetirement = number;
+        Object.defineProperty(w.document, "hidden", { configurable: true, value: true });
+        w.document.dispatchEvent(new w.Event("visibilitychange"));
+        completeClear(); await settle();
+        assert.strictEqual(number, beforeHiddenRetirement, "Hidden teardown cancels the waiting create, not owned cleanup");
+        Object.defineProperty(w.document, "hidden", { configurable: true, value: false });
+        w.document.dispatchEvent(new w.Event("visibilitychange")); await settle();
+        assert.strictEqual(number, beforeHiddenRetirement, "Foreground cannot revive a retired playback intent");
+        assert.strictEqual(state, "NONE");
         console.log("Video actual UI: >200 duplicate entries, metadata/retry, Back, pause, shuffle/repeat, single owned queue and confirmed playlist editing passed");
     } finally { dom.window.close(); }
 }
