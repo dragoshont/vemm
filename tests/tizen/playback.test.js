@@ -19,6 +19,7 @@ function rig() {
             return Promise.resolve();
         },
         close: function () { calls.push(["close"]); state = "idle"; },
+        subtitles: function (enabled) { calls.push(["subtitles", enabled]); },
         pause: function () { state = "paused"; },
         play: function () { state = "playing"; },
         seek: function (target) { position = target; return Promise.resolve(target); }
@@ -135,6 +136,13 @@ async function run() {
     assert.strictEqual(test.calls.length, 0, "Browsing/session construction must not mutate progress");
     await session.start();
     await Promise.resolve();
+    assert(test.calls.some(function (call) { return call[0] === "subtitles" && call[1] === false; }),
+        "A new video session must silence AVPlay's automatically selected subtitle");
+    assert.strictEqual(session.subtitlesEnabled(), false);
+    session.subtitles(true);
+    assert.strictEqual(session.subtitlesEnabled(), true, "Only an explicit native subtitle choice enables native cues");
+    session.subtitles(false);
+    assert.strictEqual(session.subtitlesEnabled(), false);
     var initialReport = test.calls.filter(function (call) { return call[0] === "timeline"; })[0];
     assert(initialReport && initialReport[2] === "playing",
         "An ordinary startup must send a playing state in its initial timeline request");
@@ -214,6 +222,7 @@ async function run() {
     assert(test.calls.some(function (call) { return call[0] === "timeline" && call[1] === 5000 && call[2] === "paused"; }));
     await session.seek(15000);
     await session.stop();
+    assert.strictEqual(session.subtitlesEnabled(), false, "Stopped sessions no longer own native subtitle output");
     var negotiated = rig();
     negotiated.client.request = function () {
         return Promise.resolve({ generalDecisionCode: 1001, Metadata: [{ Media: [{

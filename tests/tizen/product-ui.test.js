@@ -60,8 +60,11 @@ async function run() {
         play: function () { nativeCalls.push("play"); state = "PLAYING"; },
         pause: function () { nativeCalls.push("pause"); state = "PAUSED"; },
         seekTo: function (time, success) { seekTargets.push(time); position = time; success(); },
-        getTotalTrackInfo: function () { return [{ type: "AUDIO", index: 0 }]; },
-        setSelectTrack: function () {}, setSilentSubtitle: function () {}
+        getTotalTrackInfo: function () {
+            return [{ type: "AUDIO", index: 0 }, { type: "TEXT", index: 4 }, { type: "TEXT", index: 7 }];
+        },
+        setSelectTrack: function (type, index) { nativeCalls.push(type + ":" + index); },
+        setSilentSubtitle: function (silent) { nativeCalls.push(silent ? "subtitle-hidden" : "subtitle-shown"); }
     } };
     window.fetch = function (target, options) {
         var url = new URL(target);
@@ -97,8 +100,8 @@ async function run() {
         else if (url.pathname === "/library/parts/20") {
             assert.strictEqual(options.method, "PUT");
             assert.strictEqual(url.searchParams.get("allParts"), "1");
-            assert.strictEqual(url.searchParams.get("subtitleStreamID"), "42",
-                "Only the user's explicit text-overlay pick is recorded");
+            assert(["42", "0"].includes(url.searchParams.get("subtitleStreamID")),
+                "Only an explicit text-overlay or Off pick is recorded");
             assert(!url.searchParams.has("audioStreamID"), "Preserve default audio when no audio switch is requested");
             container = {};
         }
@@ -550,6 +553,10 @@ async function run() {
         await settle();
         assert.strictEqual(state, "PLAYING");
         assert.strictEqual(window.document.body.className, "playing");
+        listener.onsubtitlechange(3000, "Unselected embedded cue");
+        assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "",
+            "AVPlay auto-selected embedded cues must not render without a subtitle selection");
+        assert(nativeCalls.includes("subtitle-hidden"), "Startup must explicitly silence automatic native subtitles");
         assert.strictEqual(window.document.querySelector(".playback-controls").querySelectorAll("button").length, 6,
             "Playback exposes the transport, direct track controls and More on the main overlay");
         var scrubSurface = window.document.querySelector(".playback-progress");
@@ -774,6 +781,32 @@ async function run() {
         listener.oncurrentplaytime(1000);
         assert.strictEqual(subtitleOverlay.textContent, "Synthetic caption",
             "The owned external text renderer applies the selected cue at the playback position");
+        listener.onsubtitlechange(3000, "Wrong native cue");
+        assert.strictEqual(subtitleOverlay.textContent, "Synthetic caption",
+            "Native cues must not replace the exact PMS text-overlay stream");
+        var oldListener = listener;
+        listener.oncurrentplaytime(20000);
+        click("Subtitles");
+        click("Subtitles off");
+        await settle();
+        var offSubtitle = window.document.getElementById("subtitle-text");
+        oldListener.onsubtitlechange(3000, "Retired subtitle");
+        listener.onsubtitlechange(3000, "Automatically selected again");
+        assert.strictEqual(offSubtitle.textContent, "", "Off must ignore both retired and new embedded cues");
+        assert.strictEqual(nativeCalls[nativeCalls.length - 1], "subtitle-hidden",
+            "Every replacement must reapply native subtitle Off");
+        click("Subtitles");
+        click("Device tracks");
+        click("Samsung TEXT track 7");
+        listener.onsubtitlechange(3000, "Explicit native cue");
+        assert.strictEqual(offSubtitle.textContent, "Explicit native cue",
+            "An explicit native track remains usable even when PMS has no selected subtitle");
+        assert(nativeCalls.includes("TEXT:7"), "Device selection must use the real TEXT index, not the PMS stream id");
+        click("Subtitles off");
+        await settle();
+        listener.onsubtitlechange(3000, "Cue after native Off");
+        assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "",
+            "Off must also retire an explicitly selected native track");
         click("More");
         click("Stop and return to details");
         await settle();

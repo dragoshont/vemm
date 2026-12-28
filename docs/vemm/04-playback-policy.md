@@ -65,6 +65,19 @@ flowchart TD
 Decoder refusal is stronger evidence for the current attempt than the profile
 prediction, but it is not automatically persisted as a universal model rule.
 
+## Subtitle output ownership
+
+Each video session explicitly silences AVPlay's automatically selected text
+track after preparation. PMS-selected subtitles remain server-rendered, or use
+the exact selected stream's app-rendered text overlay. Native cue callbacks
+cannot override Off, an overlay or a replacement session.
+
+Device tracks is a separate explicit override: it uses the actual AVPlay
+`TEXT` index, not a Plex stream ID, and enables native output only after the
+selection succeeds. Off creates a new session and retires that override.
+Host regressions cover these transitions; embedded-track output still needs
+the reporter's exact-model retest.
+
 ## Diagnostics and privacy
 
 Stats for nerds may show mode, reason, fallback and evidence class. It must not

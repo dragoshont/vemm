@@ -3171,7 +3171,7 @@
                             }
                         }
                     } else if (event.type === "subtitle") {
-                        if (externalCues) { return; }
+                        if (externalCues || !player.subtitlesEnabled()) { return; }
                         var text = document.getElementById("subtitle-text");
                         if (text) {
                             text.textContent = window.VemmSubtitles.clean(event.detail.text);

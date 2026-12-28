@@ -70,6 +70,7 @@ function playerFixture(trackOptions) {
         create: function (options) {
             playerSettings.push(options.settings);
             var state = "idle";
+            var nativeSubtitles = false;
             return {
                 start: function () {
                     starts += 1;
@@ -85,6 +86,8 @@ function playerFixture(trackOptions) {
                 seek: function (position) { seeks.push(position); return Promise.resolve(position); },
                 stop: function () { state = "idle"; return Promise.resolve(item); },
                 selection: function () { return { audioId: 11, subtitleId: 21 }; },
+                subtitles: function (enabled) { nativeSubtitles = !!enabled; },
+                subtitlesEnabled: function () { return nativeSubtitles; },
                 part: function () { return item.Media[0].Part[0]; },
                 quality: function () { return { source: item.Media[0], stream: item.Media[0], mode: "direct", limit: "original" }; },
                 tracks: function () { return []; },
