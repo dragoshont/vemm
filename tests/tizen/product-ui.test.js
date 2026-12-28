@@ -984,6 +984,21 @@ async function run() {
             "The decision explanation is a developer-mode readout");
         click("Close");
         window.localStorage.setItem("vemm-tizen-dev-mode", "1");
+        var privateDiagnostic = '<img data-diagnostic-injection="1">https://pms.synthetic.invalid/media/SyntheticTitle?X-Plex-Token=synthetic-secret';
+        var nativeDiagnostic = new window.Error(privateDiagnostic);
+        nativeDiagnostic.code = "avplay-pause";
+        nativeDiagnostic.reason = "PLAYER_ERROR_INVALID_STATE";
+        window.dispatchEvent(new window.ErrorEvent("error", { message: privateDiagnostic, error: nativeDiagnostic,
+            filename: "https://pms.synthetic.invalid/SyntheticFile.js", lineno: 7 }));
+        var rejection = new window.Event("unhandledrejection");
+        rejection.reason = { message: privateDiagnostic, code: "network", status: 503, scope: "server" };
+        window.dispatchEvent(rejection);
+        var diagnosticLog = JSON.parse(window.localStorage.getItem("vemm-tizen-error-log"));
+        assert.deepStrictEqual(diagnosticLog.map(function (entry) { return entry.event; }), ["uncaught-error", "unhandled-rejection"]);
+        assert.strictEqual(diagnosticLog[0].code, "avplay-pause");
+        assert.strictEqual(diagnosticLog[1].status, 503);
+        assert(!/synthetic\.invalid|SyntheticTitle|SyntheticFile|synthetic-secret|<img/.test(JSON.stringify(diagnosticLog)));
+        assert(!window.document.querySelector("[data-diagnostic-injection]"), "Raw diagnostic text must never become DOM markup");
         click("More");
         click("Stats for nerds");
         var stats = window.document.getElementById("playback-stats");

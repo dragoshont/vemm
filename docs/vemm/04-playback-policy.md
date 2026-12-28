@@ -84,6 +84,14 @@ Stats for nerds may show mode, reason, fallback and evidence class. It must not
 show account/server tokens, private origins, titles in routine logs, DUIDs,
 certificate paths or raw native exception strings.
 
+Developer mode persists only fixed event codes, allowlisted app/native error
+codes and scopes, numeric HTTP status and a timestamp. It never stores messages,
+stacks, filenames, URLs or media names. The newest 50 records fit within 16 KiB
+of ASCII JSON. Startup deletes legacy message logs even when developer mode is
+off; it does not attempt regex-based redaction or text migration. Read, write,
+mode-change and verified deletion failures are explicit UI errors, not an empty
+log or a successful clear.
+
 Host tests prove decision contracts and fallback state transitions. They do not
 prove decoder output, HDR, audio, subtitle composition, panel quality or server
 hardware transcoding.

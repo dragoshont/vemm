@@ -137,6 +137,7 @@
         minBuffer: 1, skipIntro: "button", skipCredits: "button", ratingSources: ["rt_critic", "rt_audience", "imdb", "tmdb"],
         theme: "blue", accent: "theme" };
     var preferenceError = "";
+    var diagnosticProblem = "";
     var statsTimer = null;
     var graphics = null;
     var graphicsFailure = false;
@@ -152,6 +153,10 @@
     var headerTitle = document.querySelector(".app-header .header-title");
     // The page name shown centered in the top bar, where it stays put while the list scrolls.
     function setHeaderTitle(text) { if (headerTitle) { headerTitle.textContent = text; } }
+    if (window.VemmDevMode) {
+        try { window.VemmDevMode.list(window.localStorage); }
+        catch (failure) { diagnosticStorageFailure(failure); }
+    }
 
     function graphicsFallback() {
         graphicsFailure = true;
@@ -213,7 +218,7 @@
     }
     if (typeof window.Promise !== "function" || typeof window.fetch !== "function" ||
             typeof window.URL !== "function" || typeof window.Blob !== "function") {
-        status.textContent = "This browser lacks required network or media APIs. Use a supported Samsung runtime.";
+        status.textContent = diagnosticProblem || "This browser lacks required network or media APIs. Use a supported Samsung runtime.";
         status.className = "status status-error";
         return;
     }
@@ -839,14 +844,28 @@
         if (node.vemmCard) { screen.className = "screen screen-home shelves-focused"; }
     }
 
-    // Developer mode only: the error log keeps what the app told the viewer went wrong.
-    function devMode() { return !!window.VemmDevMode && window.VemmDevMode.enabled(window.localStorage); }
-    function logError(message) {
-        if (window.VemmDevMode) { window.VemmDevMode.record(window.localStorage, message); }
+    function diagnosticStorageFailure(failure) {
+        diagnosticProblem = errorText(failure);
+        status.textContent = diagnosticProblem;
+        status.className = "status status-error";
+    }
+    function devMode() {
+        if (!window.VemmDevMode) { return false; }
+        try { return window.VemmDevMode.enabled(window.localStorage); }
+        catch (failure) { diagnosticStorageFailure(failure); return false; }
+    }
+    function logError(event, detail) {
+        if (!window.VemmDevMode) { return; }
+        try {
+            detail = detail && typeof detail === "object" ? detail : {};
+            window.VemmDevMode.record(window.localStorage, { event: event, code: detail.code,
+                status: detail.status, scope: detail.scope, reason: detail.reason });
+        } catch (failure) { diagnosticStorageFailure(failure); }
     }
 
-    function setStatus(message, isError) {
-        if (isError && message) { logError(message); }
+    function setStatus(message, isError, diagnostic) {
+        if (isError && message) { logError("status-error", diagnostic); }
+        if (diagnosticProblem) { message = diagnosticProblem; isError = true; }
         var retry = Array.prototype.filter.call(screen.querySelectorAll("button"), function (control) {
             return /(?:^| )route-retry(?: |$)/.test(control.className);
         })[0];
@@ -4256,7 +4275,7 @@
         cancelReconnect();
         keepScreenAwake(false);
         var message = errorText(error) || translate("Playback failed. Stop and retry.");
-        setStatus(message, true);
+        setStatus(message, true, error);
         setBufferRing(null);
         if (!player) { return; }
         cancelHudTimer();
@@ -6523,7 +6542,8 @@
                 var tools = group(menu, "", "settings-group");
                 button(tools, "Error log", function () { visit(openErrorLog); }, false, "info");
                 button(tools, "Turn off developer mode", function () {
-                    window.VemmDevMode.setEnabled(window.localStorage, false);
+                    try { window.VemmDevMode.setEnabled(window.localStorage, false); diagnosticProblem = ""; }
+                    catch (failure) { diagnosticStorageFailure(failure); return; }
                     openSettings("");
                 }, false, "settings");
                 notes.appendChild(element("p", "help-text", translate("Technical readouts for diagnosing problems. Stats for nerds also shows playback decisions and buffering while this is on.")));
@@ -6692,7 +6712,7 @@
             two(date.getHours()) + ":" + two(date.getMinutes()) + ":" + two(date.getSeconds());
     }
 
-    // Developer mode: the newest errors the app reported, newest first. Credentials were removed when stored.
+    // Only validated event/error codes and numeric HTTP statuses reach the diagnostic log.
     function openErrorLog() {
         retryView = null;
         viewGeneration += 1;
@@ -6700,16 +6720,21 @@
         page(translate("Error log"), "settings");
         var menu = element("section", "settings-menu");
         screen.appendChild(menu);
-        var entries = window.VemmDevMode.list(window.localStorage).reverse();
+        var entries = [];
+        try { entries = window.VemmDevMode.list(window.localStorage).reverse(); diagnosticProblem = ""; }
+        catch (failure) { diagnosticStorageFailure(failure); }
         var actions = group(menu, "", "settings-group");
         button(actions, "Clear log", function () {
-            window.VemmDevMode.clear(window.localStorage);
+            try { window.VemmDevMode.clear(window.localStorage); diagnosticProblem = ""; }
+            catch (failure) { diagnosticStorageFailure(failure); return; }
             openErrorLog();
         }, false, "refresh");
         button(actions, "Back", backView);
         var list = group(menu, "", "settings-group error-log");
         entries.forEach(function (entry) {
-            var logged = entry.message;
+            var logged = entry.event + (entry.code ? " / " + entry.code : "") +
+                (entry.status ? " / HTTP " + entry.status : "") + (entry.scope ? " / " + entry.scope : "") +
+                (entry.reason ? " / " + entry.reason : "");
             button(list, logTime(entry.at) + "  " + logged, function () {}, true, "none");
         });
         restoreView = openErrorLog;
@@ -6962,8 +6987,11 @@
             active.vemmDevCode = entered;
             if (window.VemmDevMode.matches(entered)) {
                 active.vemmDevCode = "";
-                window.VemmDevMode.setEnabled(window.localStorage, true);
-                setStatus("Developer mode is on. Find it in Settings.");
+                try {
+                    window.VemmDevMode.setEnabled(window.localStorage, true);
+                    diagnosticProblem = "";
+                    setStatus("Developer mode is on. Find it in Settings.");
+                } catch (failure) { diagnosticStorageFailure(failure); }
             }
         }
         if (homeRowsReorder && active && active.vemmRow !== undefined && (key === 38 || key === 40) &&
@@ -7179,12 +7207,10 @@
         }
     });
     window.addEventListener("error", function (event) {
-        var place = event.filename ? " (" + String(event.filename).split("/").pop() + ":" + event.lineno + ")" : "";
-        logError("Uncaught error: " + (event.message || "unknown") + place);
+        logError("uncaught-error", event.error);
     });
     window.addEventListener("unhandledrejection", function (event) {
-        var reason = event.reason;
-        logError("Unhandled promise rejection: " + (reason && reason.message || reason || "unknown"));
+        logError("unhandled-rejection", event.reason);
     });
     window.addEventListener("pagehide", function () {
         keepScreenAwake(false);

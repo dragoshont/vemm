@@ -238,15 +238,30 @@ async function developerModeAndErrorLog() {
     app.key(48);
     assert.strictEqual(storage.getItem("vemm-tizen-dev-mode"), "1", "2580 turns developer mode on");
     assert(/Developer mode is on/.test(app.status.textContent));
-    app.listeners.error({ message: "boom https://a.invalid/x?X-Plex-Token=SECRETVALUE&a=1", filename: "http://t/main.js", lineno: 7 });
+    app.listeners.error({ message: "boom https://a.invalid/media/SyntheticTitle?X-Plex-Token=SECRETVALUE&a=1",
+        filename: "https://t.invalid/SyntheticFile.js", lineno: 7,
+        error: { code: "avplay-pause", message: "SyntheticTitle", reason: "PLAYER_ERROR_INVALID_STATE" } });
     var logged = JSON.parse(storage.getItem("vemm-tizen-error-log"));
     assert.strictEqual(logged.length, 1);
-    assert(logged[0].message.indexOf("SECRETVALUE") === -1 && logged[0].message.indexOf("[redacted]") !== -1, "Tokens are redacted: " + logged[0].message);
+    assert.strictEqual(logged[0].code, "avplay-pause", "The safe native operation code remains useful");
+    assert(!/a\.invalid|SyntheticTitle|SyntheticFile|SECRETVALUE/.test(JSON.stringify(logged)),
+        "Uncaught errors must persist only allowlisted diagnostic fields");
     app.click("Back");
     app.click("Back");
     app.click("Developer");
     app.click("Error log");
-    assert(app.labels().some(function (label) { return /boom https:\/\/a\.invalid\/x\?X-Plex-Token=\[redacted\]/.test(label); }), "The log lists the entry");
+    assert(app.labels().some(function (label) { return /uncaught-error \/ avplay-pause/.test(label); }), "The log lists safe event/operation codes as text");
+    assert(!/a\.invalid|SyntheticTitle|SyntheticFile|SECRETVALUE/.test(app.labels().join(" ")));
+    var remove = storage.removeItem;
+    storage.removeItem = function (key) {
+        if (key === "vemm-tizen-error-log") { throw new Error("Synthetic deletion refusal"); }
+        remove(key);
+    };
+    app.click("Clear log");
+    assert(/diagnostic log could not be deleted.*Clear this app's data/i.test(app.status.textContent),
+        "Clear failure must remain actionable, never claim an empty log");
+    assert(storage.getItem("vemm-tizen-error-log"), "A failed clear is not reported as deletion");
+    storage.removeItem = remove;
     app.click("Clear log");
     assert.strictEqual(storage.getItem("vemm-tizen-error-log"), null);
     assert(/No errors recorded/.test(app.status.textContent));
@@ -256,7 +271,25 @@ async function developerModeAndErrorLog() {
     assert(!app.find("Developer"), "Turning it off hides the section again");
 }
 
+function legacyLogsArePurgedAtStartup() {
+    var storage = memoryStorage(savedPrefs());
+    storage.setItem("vemm-tizen-error-log", JSON.stringify([{ at: 1, message: "https://a.invalid/SyntheticTitle" }]));
+    boot(storage);
+    assert.strictEqual(storage.getItem("vemm-tizen-error-log"), null, "Startup removes legacy logs without enabling developer mode");
+    assert.strictEqual(storage.getItem("vemm-tizen-dev-mode"), null);
+
+    storage.setItem("vemm-tizen-error-log", JSON.stringify([{ at: 1, message: "https://a.invalid/SyntheticTitle" }]));
+    storage.removeItem = function (key) {
+        if (key === "vemm-tizen-error-log") { throw new Error("Synthetic deletion refusal"); }
+    };
+    var app = boot(storage);
+    assert(/diagnostic log could not be deleted.*Clear this app's data/i.test(app.status.textContent),
+        "A failed startup purge must not disappear behind the sign-in status");
+    assert(storage.getItem("vemm-tizen-error-log"), "The app must not claim failed legacy deletion succeeded");
+}
+
 async function run() {
+    legacyLogsArePurgedAtStartup();
     await launchesAtThePickerByDefault();
     await opensTheLastProfile();
     await aPinStillAsks();
