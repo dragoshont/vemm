@@ -656,6 +656,7 @@
   "Timed out": { "es": "Tiempo de espera agotado", "be": "Час чакання вычарпаны" },
   "The server sent no data.": { "es": "El servidor no envió datos.", "be": "Сервер не даслаў даных." },
   "The connection failed (network error)": { "es": "La conexión falló (error de red)", "be": "Збой злучэння (памылка сеткі)" },
+  "Bounded speed measurement is unavailable in this TV runtime.": { "es": "La prueba de velocidad con límites no está disponible en este entorno del televisor.", "be": "Вымярэнне хуткасці з абмежаваннямі недаступнае ў гэтым асяроддзі тэлевізара." },
   "Test again": { "es": "Probar de nuevo", "be": "Праверыць зноў" },
   "May buffer on your connection": { "es": "Puede almacenar en búfer con tu conexión", "be": "Можа затрымлівацца пры вашым злучэнні" },
   "Recheck speed": { "es": "Volver a probar la velocidad", "be": "Праверыць хуткасць яшчэ раз" },
