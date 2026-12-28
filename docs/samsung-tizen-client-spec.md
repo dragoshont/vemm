@@ -634,6 +634,12 @@ after-fix acceptance remains separate from host checks and installation.
 
 ### Account, browsing and app UX
 
+`home-account-nav.test.js` covers remote-only Account entry and the nested
+Settings > Privacy and data > Diagnostics > Back path without activating
+sign-in or preference changes. Returning from a nested view restores its saved
+parent row before same-page Settings focus. Named-model RC2 remote acceptance
+remains outstanding.
+
 - [ ] Confirm Home PIN request shape against primary Plex evidence and actual test-account behavior.
 - [ ] Verify pairing QR, shared grants, TLS/CORS and unavailable/denied-server recovery in the packaged TV app.
 - [x] Cancel view-owned reads and active response readers, including search/discovery clients; cancellation/deadline and signed-account journeys exercised on host.
