@@ -2603,7 +2603,7 @@
         panel.appendChild(element("p", "help-text", message));
         var nativeCode = window.VemmAvplay && window.VemmAvplay.nativeErrorCode &&
             window.VemmAvplay.nativeErrorCode(error && error.nativeCode);
-        if (nativeCode) { panel.appendChild(element("p", "help-text", "Samsung AVPlay: " + nativeCode)); }
+        if (nativeCode) { panel.appendChild(element("p", "help-text", nativeCode)); }
         button(panel, "Retry playback", function () {
             recoverPlayer(false);
         });
