@@ -173,20 +173,24 @@
             return new Promise(function (resolve, reject) {
                 var settled = false;
                 var timedOut = false;
-                var timeout = setTimeout(function () {
+                var timeout = setTimeout(expired, wait || options.seekTimeout || 10000);
+                function expired() {
                     if (settled) { return; }
-                    if (!wait) {
+                    if (!wait && !finish.slow) {
                         finish.slow = true;
+                        timeout = setTimeout(expired, 25000);
                         notify("buffering", true);
                         return;
                     }
                     settled = true;
                     timedOut = true;
+                    if (pendingSeek === finish) { pendingSeek = null; }
                     var failure = error("seek-timeout");
                     transition("error");
-                    notify("error", failure.message);
+                    if (ownGeneration === generation && !wait) { notify("buffering", false); }
+                    if (ownGeneration === generation) { notify("error", failure.message); }
                     reject(failure);
-                }, wait || options.seekTimeout || 10000);
+                }
                 function retainState() {
                     var expected = intendedState.toUpperCase();
                     var nativeState = avplay.getState();
@@ -211,8 +215,8 @@
                     if (settled) {
                         if (ownGeneration !== generation) {
                             if (pendingSeek === finish) { pendingSeek = null; }
-                        } else if (timedOut && ownSeek === seekSequence && pendingSeek === finish) {
-                            pendingSeek = null;
+                        } else if (timedOut && ownSeek === seekSequence && state === "error") {
+                            timedOut = false;
                             try { retainState(); } catch (nativeFailure) { stateFailure(); }
                         }
                         return;

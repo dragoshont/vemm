@@ -31,6 +31,30 @@ var many = Array.from({ length: 101 }, function (_, i) { return hub("shelf." + i
 assert.strictEqual(layout.arrange(many, null).entries.filter(function (entry) { return entry.id; }).length, 100);
 assert.strictEqual(layout.arrange(many, null).hubs.length, 101, "Customization bounds do not drop server shelves");
 assert.deepStrictEqual(saved, { hero: false, order: ["2:home.recent", "1:home.recent"], hidden: ["1:home.recent"] });
+layout.save(storage, "server", "profile", { hero: true, order: ["2:home.recent", "-:home.ondeck"], hidden: [] });
+assert.deepStrictEqual(layout.load(storage, "server", "profile"), {
+    hero: true, order: ["2:home.recent", "1:home.recent", "-:home.ondeck"], hidden: ["1:home.recent"]
+}, "Saving a partial response retains the missing shelf's hidden choice and saved position");
+layout.save(storage, "server", "profile", { hero: false, order: [], hidden: [] });
+assert.deepStrictEqual(layout.arrange([a, b, c], layout.load(storage, "server", "profile")).hubs, [b, c],
+    "An empty response cannot erase choices reloaded from persistent storage");
+layout.save(storage, "server", "profile", {
+    hero: false, order: ["1:home.recent", "-:home.ondeck", "2:home.recent"], hidden: ["2:home.recent"]
+});
+assert.deepStrictEqual(layout.arrange([a, b, c], layout.load(storage, "server", "profile")).hubs, [a, c],
+    "Present viewer choices supersede previous hidden state and order");
+var oldOrder = many.slice(0, 100).map(function (entry) { return "1:" + entry.hubIdentifier; });
+layout.save(storage, "server", "bounded", { hero: true, order: oldOrder, hidden: [oldOrder[0], oldOrder[99]] });
+var currentOrder = ["1:home.new", oldOrder[99]];
+layout.save(storage, "server", "bounded", { hero: false, order: currentOrder, hidden: [] });
+var bounded = layout.load(storage, "server", "bounded");
+assert.strictEqual(bounded.order.length, 100);
+assert.deepStrictEqual(bounded.order.filter(function (id) { return currentOrder.indexOf(id) !== -1; }), currentOrder,
+    "The 100-choice bound cannot evict or reorder present choices to retain absent ones");
+assert.deepStrictEqual(bounded.hidden, [oldOrder[0]], "Only retained absent shelves inherit previous hidden state");
+layout.reset(storage, "server", "profile");
+assert.strictEqual(layout.load(storage, "server", "profile"), null, "Reset removes absent choices as well as present ones");
+layout.save(storage, "server", "profile", saved);
 [
     { hero: 1, order: [], hidden: [] },
     { hero: true, order: ["1:a", "1:a"], hidden: [] },
@@ -61,6 +85,11 @@ assert.strictEqual(layout.load(storage, "server", "profile-0"), null, "The oldes
     assert.throws(function () { layout.load(storage, "server", "profile"); }, /invalid/);
 });
 assert.throws(function () { layout.load({ getItem: function () { throw new Error("denied"); } }, "s", "p"); }, /denied/);
+assert.throws(function () {
+    layout.save({ getItem: function () { throw new Error("denied"); }, setItem: function () {
+        assert.fail("A failed preference read cannot overwrite missing choices");
+    } }, "s", "p", saved);
+}, /denied/);
 layout.resetAll(storage);
 assert.strictEqual(data[key], undefined, "Reset all repairs malformed data without parsing it");
 assert.throws(function () {

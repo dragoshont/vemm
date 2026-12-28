@@ -141,6 +141,8 @@ async function run() {
     }
     await check("movie", "watched", { viewCount: 0 }, false);
     await check("movie", "watched", { viewCount: 1 }, true);
+    await check("movie", "watched", { viewCount: 1, viewOffset: 5000 }, false);
+    await check("episode", "watched", { viewCount: 1, viewOffset: 0 }, true);
     await check("episode", "unwatched", { viewCount: 0, viewOffset: 5000 }, false);
     await check("episode", "unwatched", { viewCount: 0, viewOffset: 0 }, true);
     await check("show", "watched", { viewedLeafCount: 2 }, false);

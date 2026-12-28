@@ -192,8 +192,13 @@ projection has a valid queue ID but its cleanup fails, the API error retains
 that ID as a cleanup-only owner. The UI keeps the owner behind the retirement
 interlock and offers explicit cleanup retry, never replaying creation to recover
 it. Repeated cleanup controls join the outstanding clear request instead of
-starting concurrent writes. These are music-only ownership changes; the video
-queue contract is unchanged.
+starting concurrent writes. A new explicit Play while cleanup is pending shows
+the normal loading/Cancel dialog and waits for that same retirement. Only a
+still-current view/server/profile request may create its replacement after
+success. Cancel, backgrounding and identity changes discard the waiting Play,
+not the owned cleanup. A terminal clear failure retains ownership and requires
+explicit cleanup retry; pending is not presented as failure. Video uses the
+same retirement interlock.
 
 `music-queue.test.js` traverses 321 entries with duplicate library keys, string
 queue IDs, versions, repeat boundaries, shuffle, cancellation and retryable
@@ -342,6 +347,13 @@ of silently dropping queue identity. Cancelled creation is cleared when its ID
 arrives; new creation waits for that request to settle. Stop/background/exit
 clear only the owned queue, after outstanding mutations settle. Cleanup failure
 retains ownership and blocks new creation until explicit cleanup retry succeeds.
+A new Play may await an in-flight close, but cannot replay it or create a queue
+before it succeeds. Loading is cancellable and distinct from terminal cleanup
+failure. A known malformed projection whose cleanup failed retains its exact
+ID as a cleanup-only owner; that failed DELETE is not automatically repeated.
+Leaving the originating view/server/profile or backgrounding cannot turn late
+cleanup completion into a new playback request. A cleanup error from a retired
+identity cannot replace the current profile's view.
 As with music, losing a creation response without a usable ID remains uncertain:
 Vemm cannot fabricate its ID or prove server cleanup.
 

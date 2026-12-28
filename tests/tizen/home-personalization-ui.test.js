@@ -98,6 +98,24 @@ async function run() {
         assert(!/token|origin|ratingKey|Recent|Continue|synthetic/.test(window.localStorage.getItem(storageKey)));
         window.__home("server-a", "profile-a");
         assert.deepStrictEqual(titles(), ["Continue"], "A new render reloads the scoped layout");
+        window.__hubs = [hubs[1]];
+        window.__home("server-a", "profile-a");
+        customize();
+        enter("Featured title: Off");
+        enter("Save Home");
+        window.__hubs = hubs;
+        window.__home("server-a", "profile-a");
+        assert.deepStrictEqual(titles(), ["Continue"], "An absent hidden shelf stays hidden after an unrelated Home save");
+        window.__hubs = [hubs[0]];
+        window.__home("server-a", "profile-a");
+        customize();
+        enter("Featured title: On");
+        enter("Save Home");
+        window.__hubs = hubs;
+        window.__home("server-a", "profile-a");
+        assert.deepStrictEqual(titles(), ["Continue"], "Returning shelves retain visibility choices across partial responses");
+        assert.deepStrictEqual(JSON.parse(window.localStorage.getItem(storageKey))[0].layout.order,
+            ["2:home.ondeck", "1:home.recent"], "A missing shelf retains its position after saving the loaded draft");
         window.__home("server-a", "profile-b");
         assert.deepStrictEqual(titles(), ["Recent", "Continue"], "Another profile retains server defaults");
         window.__home("server-b", "profile-a");

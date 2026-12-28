@@ -49,6 +49,15 @@ dedicated Rewind/Fast Forward keys retain their existing interval, bounds and
 pause intent. Intro/Credits marker actions remain distinct and available.
 These are host-exercised input contracts, not proof of a repaired retail seek.
 
+Normal seeks show buffering after ten seconds without a native callback and
+allow a further 25 seconds for recovery. A callback still missing at that
+deadline rejects explicitly, clears buffering and offers the existing Retry/
+Stop controls; it cannot start a queued seek or reopen playback automatically.
+A late callback may restore the latest owned Play/Pause intent but cannot
+erase that failure or affect a closed/replacement source. Startup resume keeps
+its separate eight-second terminal deadline. These are bounded failure policies,
+not measured native response-time guarantees.
+
 ## Credits and successor pause ownership
 
 The final-credits countdown consumes only foreground playing-time ticks.

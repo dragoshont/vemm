@@ -71,6 +71,7 @@
     var videoRepeat = "off";
     var videoCreating = false;
     var videoRetiring = null;
+    var videoRetirement = null;
     var musicLoading = false;
     var musicCreating = false;
     var musicRetiring = null;
@@ -2336,9 +2337,7 @@
         }
         if (["movie", "episode", "show", "season"].indexOf(item.type) !== -1) {
             // LG parity: the toggle that applies is a direct hero action; its opposite stays in More.
-            var leafCount = Number(item.leafCount) || 0;
-            var fullyWatched = item.type === "show" || item.type === "season" ?
-                leafCount > 0 && Number(item.viewedLeafCount) >= leafCount : Number(item.viewCount) > 0 && !item.viewOffset;
+            var fullyWatched = isFullyWatched(item);
             detailAction(fullyWatched ? more : actions, "Mark watched", "watched", function () { confirmWatchAction(item, client, "watched"); });
             detailAction(fullyWatched ? actions : more, "Mark unwatched", "unwatched", function () { confirmWatchAction(item, client, "unwatched"); });
         }
@@ -2447,6 +2446,12 @@
         if (playable && !restoringFocus) { primary.focus(); }
     }
 
+    function isFullyWatched(item) {
+        return item.type === "show" || item.type === "season" ?
+            Number(item.leafCount) > 0 && Number(item.viewedLeafCount) >= Number(item.leafCount) :
+            Number(item.viewCount) > 0 && !item.viewOffset;
+    }
+
     function confirmWatchAction(item, client, action) {
         visit(function () {
             var generation = ++viewGeneration;
@@ -2485,8 +2490,7 @@
                         if (action !== "remove") {
                             var aggregate = item.type === "show" || item.type === "season";
                             var count = Number(aggregate ? updated.viewedLeafCount : updated.viewCount) || 0;
-                            var matches = action === "watched" ?
-                                aggregate ? Number(updated.leafCount) > 0 && count >= Number(updated.leafCount) : count > 0 :
+                            var matches = action === "watched" ? isFullyWatched(updated) :
                                 count === 0 && (aggregate || !Number(updated.viewOffset));
                             if (String(updated.ratingKey) !== String(item.ratingKey) || updated.type !== item.type || !matches) {
                                 setStatus("The requested watched state is not yet confirmed by Plex. Refresh details before retrying.", true);
@@ -3167,59 +3171,74 @@
 
     function startAlbum(item, client, shuffle, offset, mediaIndex, trackOptions) {
         if (musicLoading || player || playerClosing || document.hidden) { return; }
-        if (musicRetiring) {
+        if (musicRetiring && !musicRetirement) {
+            var retiring = musicRetiring;
             musicQueuePanel(new Error("The previous music queue still needs cleanup. Retry cleanup before playing again."),
-                function () { releaseMusicQueue(musicRetiring); });
+                function () { releaseMusicQueue(retiring); });
             return;
         }
         if (musicCreating) { setStatus("Wait for the cancelled music queue request to finish.", true); return; }
         musicLoading = true;
-        musicCreating = true;
+        var creating = false;
         var request = ++musicGeneration;
         var generation = viewGeneration;
+        var server = currentServerId;
+        var profile = homeProfileKey();
+        var browser = currentClient;
+        var retirement = musicRetirement || Promise.resolve(true);
         var cancelled = false;
         var owned = null;
+        function sameScope() {
+            return browser === currentClient && server === currentServerId && profile === homeProfileKey();
+        }
+        function current() {
+            return !cancelled && request === musicGeneration && generation === viewGeneration &&
+                sameScope() && !player && !playerClosing && !document.hidden;
+        }
         var cleanup = function () {
             cancelled = true;
             if (request === musicGeneration) { musicGeneration += 1; musicLoading = false; }
-            if (owned) { releaseMusicQueue(owned); owned = null; }
+            if (owned) { releaseMusicQueue(owned, sameScope); owned = null; }
         };
         viewCleanup = cleanup;
         musicQueuePanel(null, null, cleanup);
         setStatus(translate("Loading music queue..."));
-        client.createMusicPlayQueue(currentServerId, item.ratingKey, shuffle).then(function (projection) {
-            owned = window.VemmQueue.createServer(client, projection);
-            if (cancelled || generation !== viewGeneration || player || document.hidden) { cleanup(); return; }
-            return client.getMetadata(owned.current().ratingKey).then(function (track) {
-                if (cancelled || generation !== viewGeneration || player || document.hidden) {
-                    cleanup(); return;
-                }
-                validateMusicItem(track, owned.current().ratingKey, mediaIndex);
-                musicQueue = owned;
-                owned = null;
-                viewCleanup = null;
-                queueShuffle = shuffle;
-                queueRepeat = "off";
-                startPlayer(track, client, offset || 0, mediaIndex, trackOptions);
+        retirement.then(function (released) {
+            if (!released || !current()) { cleanup(); return; }
+            musicCreating = true; creating = true;
+            return client.createMusicPlayQueue(server, item.ratingKey, shuffle).then(function (projection) {
+                owned = window.VemmQueue.createServer(client, projection);
+                if (!current()) { cleanup(); return; }
+                return client.getMetadata(owned.current().ratingKey).then(function (track) {
+                    if (!current()) { cleanup(); return; }
+                    validateMusicItem(track, owned.current().ratingKey, mediaIndex);
+                    musicQueue = owned;
+                    owned = null;
+                    viewCleanup = null;
+                    queueShuffle = shuffle;
+                    queueRepeat = "off";
+                    startPlayer(track, client, offset || 0, mediaIndex, trackOptions);
+                });
             });
         }).catch(function (error) {
             if (error.musicQueueCleanupId) {
                 var id = error.musicQueueCleanupId;
                 musicRetiring = { close: function () { return client.clearMusicPlayQueue(id); } };
+                musicRetirement = null;
                 var retiring = musicRetiring;
-                musicQueuePanel(error, function () { releaseMusicQueue(retiring); });
+                if (current()) { musicQueuePanel(error, function () { releaseMusicQueue(retiring, sameScope); }); }
                 return;
             }
-            var retirement = owned ? releaseMusicQueue(owned) : Promise.resolve(true);
+            var retirement = owned ? releaseMusicQueue(owned, sameScope) : Promise.resolve(true);
             owned = null;
             return retirement.then(function (released) {
-                if (released && !cancelled && generation === viewGeneration) {
+                if (released && current()) {
                     if (viewCleanup === cleanup) { viewCleanup = null; }
                     musicQueuePanel(error, function () { startAlbum(item, client, shuffle, offset, mediaIndex, trackOptions); });
                 }
             });
         }).then(function () {
-            musicCreating = false;
+            if (creating) { musicCreating = false; }
             if (viewCleanup === cleanup) { viewCleanup = null; }
             if (request === musicGeneration) { musicLoading = false; }
         });
@@ -3628,13 +3647,28 @@
         if (error) { setStatus(errorText(error), true); }
     }
 
-    function releaseVideoQueue(queue) {
-        if (!queue) { return; }
+    function releaseVideoQueue(queue, owns) {
+        if (!queue) { return Promise.resolve(true); }
+        if (videoRetiring === queue && videoRetirement) { return videoRetirement; }
+        var client = currentClient, server = currentServerId, profile = homeProfileKey();
+        owns = owns || function () {
+            return client === currentClient && server === currentServerId && profile === homeProfileKey();
+        };
         if (videoQueue === queue) { videoQueue = null; videoLoading = false; videoGeneration += 1; }
         videoRetiring = queue;
-        queue.close().then(function () {
-            if (videoRetiring === queue) { videoRetiring = null; }
-        }).catch(function (error) { videoQueuePanel(error, function () { releaseVideoQueue(queue); }); });
+        videoRetirement = Promise.resolve().then(function () { return queue.close(); }).then(function () {
+            if (videoRetiring === queue) { videoRetiring = null; videoRetirement = null; }
+            return true;
+        }).catch(function (error) {
+            if (videoRetiring === queue) {
+                videoRetirement = null;
+                if (owns() && !document.hidden) {
+                    videoQueuePanel(error, function () { releaseVideoQueue(queue, owns); });
+                }
+            }
+            return false;
+        });
+        return videoRetirement;
     }
 
     function validateVideoItem(item, expected, mediaIndex) {
@@ -3647,9 +3681,10 @@
 
     function startVideo(item, client, playlist, shuffle, offset, mediaIndex, options) {
         if (videoLoading || player || playerClosing || document.hidden) { return; }
-        if (videoRetiring) {
+        if (videoRetiring && !videoRetirement) {
+            var retiring = videoRetiring;
             videoQueuePanel(new Error("The previous video queue still needs cleanup. Retry cleanup before playing again."),
-                function () { releaseVideoQueue(videoRetiring); });
+                function () { releaseVideoQueue(retiring); });
             return;
         }
         if (videoCreating) { setStatus("Wait for the cancelled video queue request to finish.", true); return; }
@@ -3658,41 +3693,63 @@
             catch (error) { setStatus(errorText(error), true); return; }
         }
         videoLoading = true;
-        videoCreating = true;
+        var creating = false;
         var generation = viewGeneration;
         var request = ++videoGeneration;
+        var server = currentServerId;
+        var profile = homeProfileKey();
+        var browser = currentClient;
+        var retirement = videoRetirement || Promise.resolve(true);
         var owned = null;
         var cancelled = false;
+        function sameScope() {
+            return browser === currentClient && server === currentServerId && profile === homeProfileKey();
+        }
+        function current() {
+            return !cancelled && request === videoGeneration && generation === viewGeneration &&
+                sameScope() && !player && !playerClosing && !document.hidden;
+        }
         var cleanup = function () {
             cancelled = true;
             if (request === videoGeneration) { videoGeneration += 1; videoLoading = false; }
-            if (owned) { releaseVideoQueue(owned); owned = null; }
+            if (owned) { releaseVideoQueue(owned, sameScope); owned = null; }
         };
         viewCleanup = cleanup;
         videoQueuePanel(null, null, cleanup);
-        client.createVideoPlayQueue(currentServerId, item.ratingKey, playlist, shuffle).then(function (projection) {
-            owned = window.VemmQueue.createServer(client, projection, "video");
-            if (cancelled || generation !== viewGeneration || document.hidden) { cleanup(); return; }
-            return (playlist ? client.getMetadata(owned.current().ratingKey) : Promise.resolve(item)).then(function (metadata) {
-                if (cancelled || generation !== viewGeneration || document.hidden) { cleanup(); return; }
-                validateVideoItem(metadata, owned.current().ratingKey, mediaIndex);
-                videoQueue = owned; owned = null;
-                videoShuffle = !!shuffle; videoRepeat = "off";
-                viewCleanup = null; videoLoading = false;
-                startPlayer(metadata, client, offset, mediaIndex, options);
+        retirement.then(function (released) {
+            if (!released || !current()) { cleanup(); return; }
+            videoCreating = true; creating = true;
+            return client.createVideoPlayQueue(server, item.ratingKey, playlist, shuffle).then(function (projection) {
+                owned = window.VemmQueue.createServer(client, projection, "video");
+                if (!current()) { cleanup(); return; }
+                return (playlist ? client.getMetadata(owned.current().ratingKey) : Promise.resolve(item)).then(function (metadata) {
+                    if (!current()) { cleanup(); return; }
+                    validateVideoItem(metadata, owned.current().ratingKey, mediaIndex);
+                    videoQueue = owned; owned = null;
+                    videoShuffle = !!shuffle; videoRepeat = "off";
+                    viewCleanup = null; videoLoading = false;
+                    startPlayer(metadata, client, offset, mediaIndex, options);
+                });
             });
         }).catch(function (error) {
-            if (owned) { releaseVideoQueue(owned); owned = null; }
+            var retirement = owned ? releaseVideoQueue(owned, sameScope) : Promise.resolve(true);
+            owned = null;
             if (error.videoQueueCleanupId) {
                 var id = error.videoQueueCleanupId;
-                releaseVideoQueue({ close: function () { return client.clearVideoPlayQueue(id); } });
+                videoRetiring = { close: function () { return client.clearVideoPlayQueue(id); } };
+                videoRetirement = null;
+                var retiring = videoRetiring;
+                if (current()) { videoQueuePanel(error, function () { releaseVideoQueue(retiring, sameScope); }); }
+                return;
             }
-            if (!cancelled && generation === viewGeneration) {
-                viewCleanup = null;
-                videoQueuePanel(error, function () { startVideo(item, client, playlist, shuffle, offset, mediaIndex, options); });
-            }
+            return retirement.then(function (released) {
+                if (released && current()) {
+                    viewCleanup = null;
+                    videoQueuePanel(error, function () { startVideo(item, client, playlist, shuffle, offset, mediaIndex, options); });
+                }
+            });
         }).then(function () {
-            videoCreating = false;
+            if (creating) { videoCreating = false; }
             if (request === videoGeneration) { videoLoading = false; }
             if (viewCleanup === cleanup) { viewCleanup = null; }
         });
@@ -3780,21 +3837,29 @@
         }).then(function () { if (request === videoGeneration) { videoLoading = false; } });
     }
 
-    function releaseMusicQueue(queue) {
+    function releaseMusicQueue(queue, owns) {
         if (!queue || !queue.close) { return Promise.resolve(true); }
         if (musicRetiring === queue && musicRetirement) { return musicRetirement; }
+        var client = currentClient, server = currentServerId, profile = homeProfileKey();
+        owns = owns || function () {
+            return client === currentClient && server === currentServerId && profile === homeProfileKey();
+        };
         if (musicQueue === queue) {
             musicQueue = null;
             musicGeneration += 1;
             musicLoading = false;
         }
         musicRetiring = queue;
-        musicRetirement = queue.close().then(function () {
+        musicRetirement = Promise.resolve().then(function () { return queue.close(); }).then(function () {
             if (musicRetiring === queue) { musicRetiring = null; musicRetirement = null; }
             return true;
         }).catch(function (error) {
-            musicRetirement = null;
-            musicQueuePanel(error, function () { releaseMusicQueue(queue); });
+            if (musicRetiring === queue) {
+                musicRetirement = null;
+                if (owns() && !document.hidden) {
+                    musicQueuePanel(error, function () { releaseMusicQueue(queue, owns); });
+                }
+            }
             return false;
         });
         return musicRetirement;

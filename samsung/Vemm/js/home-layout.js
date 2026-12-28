@@ -79,7 +79,20 @@
     function update(storage, server, profile, layout) {
         if (!scoped(server, profile)) { throw new Error("Home customization requires a verified server and profile."); }
         var clean = layout ? validate(layout) : null;
-        var all = read(storage).filter(function (entry) { return entry.server !== server || entry.profile !== profile; });
+        var previous = null;
+        var all = read(storage).filter(function (entry) {
+            if (entry.server !== server || entry.profile !== profile) { return true; }
+            previous = entry.layout;
+            return false;
+        });
+        if (clean && previous) {
+            previous.order.forEach(function (id, index) {
+                if (clean.order.indexOf(id) !== -1 || clean.order.length >= 100) { return; }
+                // Insert only absent IDs; the current draft owns present order and visibility.
+                clean.order.splice(Math.min(index, clean.order.length), 0, id);
+                if (previous.hidden.indexOf(id) !== -1) { clean.hidden.push(id); }
+            });
+        }
         if (clean) { all.push({ server: server, profile: profile, layout: clean }); }
         if (all.length > 20) { all.shift(); }
         storage.setItem(key, JSON.stringify(all));

@@ -100,7 +100,10 @@ async function run() {
                 if (delayClear) {
                     delayClear = false;
                     return new Promise(function (resolve) {
-                        completeClear = function () { active.cleared = true; resolve({ ok: true, status: 204 }); };
+                        completeClear = function (failed) {
+                            if (failed) { resolve({ ok: false, status: 503 }); return; }
+                            active.cleared = true; resolve({ ok: true, status: 204 });
+                        };
                     });
                 }
                 active.cleared = true;
@@ -180,10 +183,15 @@ async function run() {
         completeCreate(); await settle();
         press("Play album"); await settle();
         assert.strictEqual(queueNumber, beforeCancelledCreate, "Late cancelled creation must retire before a replacement is created");
+        assert(window.document.querySelector('#music-queue-panel[role="dialog"]'),
+            "Pending music retirement is loading, not a terminal cleanup failure");
+        press("Cancel", window.document.getElementById("music-queue-panel"));
+        press("Play album"); await settle();
+        assert(window.document.querySelector('#music-queue-panel[role="dialog"]'), "A fresh Play can rejoin pending retirement");
+        press("Cancel", window.document.getElementById("music-queue-panel"));
         completeClear(); await settle();
         assert(queues["9007199254740991"].cleared, "Cancelled creation clears its eventual owned queue");
         assert.strictEqual(opens, 0, "Late queue creation cannot start playback");
-        press("Cancel", window.document.getElementById("music-queue-panel"));
         press("Play album"); await settle();
         assert.strictEqual(title(), tracks[0].title);
         var badMetadata = [
@@ -296,14 +304,14 @@ async function run() {
         assert(completeClear, "Cleanup retry retains the original malformed queue owner");
         press("Play"); await settle();
         assert.strictEqual(queueNumber, beforeRetirement, "Pending retirement blocks new creates until the response drains");
+        assert(window.document.querySelector('#music-queue-panel[role="dialog"]'));
         var beforeCleanupRetry = calls.filter(function (call) { return call.method === "DELETE"; }).length;
-        press("Retry playback"); await settle();
-        assert.strictEqual(calls.filter(function (call) { return call.method === "DELETE"; }).length, beforeCleanupRetry,
-            "Repeated explicit cleanup controls join the existing retirement instead of replaying its write");
         press("Play"); await settle();
+        assert.strictEqual(calls.filter(function (call) { return call.method === "DELETE"; }).length, beforeCleanupRetry,
+            "Repeated explicit starts join the existing retirement instead of replaying its write");
+        press("Cancel", window.document.getElementById("music-queue-panel"));
         completeClear(); await settle();
         assert(queues[malformedId].cleared);
-        press("Cancel", window.document.getElementById("music-queue-panel"));
         press("Play"); await settle();
         assert.strictEqual(state, "PLAYING", "Music restarts after known retirement has actually completed");
         delayClear = true;
@@ -311,11 +319,45 @@ async function run() {
         beforeRetirement = queueNumber;
         press("Play"); await settle();
         assert.strictEqual(queueNumber, beforeRetirement, "Normal stop retirement also interlocks replacement creation");
+        assert(window.document.querySelector('#music-queue-panel[role="dialog"]'));
         completeClear(); await settle();
-        press("Cancel", window.document.getElementById("music-queue-panel"));
-        press("Play"); await settle();
+        assert.strictEqual(queueNumber, beforeRetirement + 1, "One still-owned explicit Play continues after retirement");
         assert.strictEqual(state, "PLAYING");
+        delayClear = true;
         press("More"); press("Stop and return to details"); await settle();
+        beforeRetirement = queueNumber;
+        press("Play"); await settle();
+        completeClear(true); await settle();
+        assert(window.document.querySelector('#music-queue-panel[role="alertdialog"]'), "Terminal music cleanup failure remains visible");
+        assert.strictEqual(queueNumber, beforeRetirement, "Failed retirement cannot continue into a new POST");
+        press("Retry playback"); await settle();
+        press("Play"); await settle();
+        delayClear = true;
+        press("More"); press("Stop and return to details"); await settle();
+        press("Play"); await settle();
+        beforeRetirement = queueNumber;
+        Object.defineProperty(window.document, "hidden", { configurable: true, value: true });
+        window.document.dispatchEvent(new window.Event("visibilitychange"));
+        completeClear(); await settle();
+        assert.strictEqual(queueNumber, beforeRetirement, "Hidden teardown cancels waiting playback but still drains cleanup");
+        Object.defineProperty(window.document, "hidden", { configurable: true, value: false });
+        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+        assert.strictEqual(queueNumber, beforeRetirement, "Foreground cannot revive a cancelled waiting start");
+        assert.strictEqual(state, "NONE");
+        press("Play"); await settle();
+        delayClear = true;
+        press("More"); press("Stop and return to details"); await settle();
+        press("Play"); await settle();
+        press("Cancel", window.document.getElementById("music-queue-panel"));
+        window.document.dispatchEvent(new window.KeyboardEvent("keydown", { keyCode: 10009, bubbles: true }));
+        await settle();
+        press("Home"); await settle(); press("Account"); press("Change server"); await settle();
+        press("Change profile"); await settle();
+        beforeRetirement = queueNumber;
+        completeClear(true); await settle();
+        assert(window.document.querySelector(".screen-profiles"));
+        assert(!window.document.getElementById("music-queue-panel"), "An old profile's cleanup failure cannot replace profile selection");
+        assert.strictEqual(queueNumber, beforeRetirement, "A retired profile's waiting Play cannot create a queue");
         console.log("Tizen actual music UI: >200 tracks, server order/shuffle, repeat/manual skip, pause, failure/retry, cancellation and cleanup passed");
     } finally { dom.window.close(); }
 }
