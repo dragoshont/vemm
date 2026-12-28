@@ -65,6 +65,24 @@ flowchart TD
 Decoder refusal is stronger evidence for the current attempt than the profile
 prediction, but it is not automatically persisted as a universal model rule.
 
+HLS/MPEG-TS requests keep AAC as the first conversion target and also permit
+AC-3/E-AC-3 only when the TV capability profile already permits those codecs.
+This lets PMS retain supported selected Dolby audio instead of converting it
+solely because an AAC-only target excluded it. Unknown capabilities still use
+AAC only. The request does not force stereo, change account track selection or
+declare multichannel AAC unsupported. Samsung's
+[2017 media table](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2017-tv-video-specifications.html)
+and Plex's [Samsung format table](https://support.plex.tv/articles/203810286-what-media-formats-are-supported/)
+document these TS audio codecs; neither proves output on a particular TV.
+
+The HLS decision and start use the same explicit replacement target, so a
+pre-existing Generic target cannot silently override it. Direct Play asks
+remain uncapped HTTP requests and include the required subtitle-codec wildcard
+in the direct-play augmentation; subtitle selection/burn intent is unchanged.
+These fields follow Plex's
+[profile-augmentation contract](https://developer.plex.tv/pms/#section/API-Info/Profile-Augmentations).
+Successful request construction is not native decoding or rendering acceptance.
+
 A paused startup or replacement settles only after AVPlay accepts the pause.
 The first moving frame or the three-second movement deadline attempts that
 pause once. Refusal stops native playback and rejects with `avplay-pause`;

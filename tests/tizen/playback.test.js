@@ -299,7 +299,7 @@ async function run() {
     var profile = { evidence: "synthetic-measured-profile", containers: ["mp4"], video: ["h264"], audio: ["aac"],
         maxWidth: 1920, maxHeight: 1080 };
     var directPlan = playback.plan(item, { profile: profile });
-    assert(/add-direct-play-profile\(type=videoProfile&protocol=http&container=mp4&videoCodec=h264&audioCodec=aac\)/
+    assert(/add-direct-play-profile\(type=videoProfile&protocol=http&container=mp4&videoCodec=h264&audioCodec=aac&subtitleCodec=\*\)/
         .test(directPlan.query["X-Plex-Client-Profile-Extra"]), "PMS must be told which files this TV plays as they are");
     assert(!/add-direct-play-profile/.test(plan.query["X-Plex-Client-Profile-Extra"]));
     function directDecision(query) {
@@ -405,6 +405,63 @@ async function run() {
         videoContainers: { h264: ["mkv", "mp4", "mov", "mpegts"], hevc: ["mkv", "mp4", "mpegts"] },
         audioContainers: { opus: ["mkv"] }, video: ["h264", "hevc"], audio: ["aac", "ac3", "eac3", "mp3", "opus"],
         maxWidth: 3840, maxHeight: 2160, maxFrameRate: 60, maxBitrate: 60000, h264Level1080: 41, hdr: "hdr10" };
+    var surround = JSON.parse(JSON.stringify(item));
+    surround.Media[0].height = 804;
+    surround.Media[0].audioCodec = "eac3";
+    surround.Media[0].audioChannels = 6;
+    surround.Media[0].Part[0].Stream = [
+        { streamType: 1, codec: "h264", level: 40, frameRate: "23.976", bitDepth: 8 },
+        { streamType: 2, id: 31, codec: "aac", channels: 2 },
+        { streamType: 2, id: 32, codec: "eac3", channels: 6, selected: true }
+    ];
+    var surroundPlan = playback.plan(surround, { profile: documentedProfile, quality: "720", directPlay: "auto" });
+    assert(surroundPlan.query.audioCodec.split(",").includes("eac3"),
+        "HLS must not force a supported E-AC-3 5.1 source to AAC merely because its target omits the codec (#10)");
+    assert(surroundPlan.query["X-Plex-Client-Profile-Extra"].includes(
+        "protocol=hls&container=mpegts&videoCodec=h264&audioCodec=aac,ac3,eac3&replace=true)"),
+    "The HLS target must replace Generic's existing target and advertise only its supported TS audio codecs");
+    assert.strictEqual(surroundPlan.query.directStreamAudio, 1);
+    assert.strictEqual(surroundPlan.query.audioStreamID, 32, "Default account-selected surround audio remains selected");
+    assert.strictEqual(surroundPlan.query.audioChannelCount, undefined, "Negotiation must not force global stereo");
+    assert.strictEqual(playback.plan(surround, { quality: "720" }).query.audioCodec, "aac",
+        "Unknown capabilities retain the existing AAC conversion target");
+    var aacOnly = Object.assign({}, documentedProfile, { audio: ["aac"] });
+    assert.strictEqual(playback.plan(surround, { profile: aacOnly, quality: "720" }).query.audioCodec, "aac",
+        "A profile without Dolby audio must not advertise it");
+    assert.strictEqual(playback.plan(surround, { profile: documentedProfile, quality: "original",
+        directPlay: "auto" }).direct, true, "Original/Auto still predicts Direct Play for the supported source");
+    var stereoPlan = playback.plan(surround, { profile: documentedProfile, quality: "original",
+        directPlay: "auto", audioId: 31, subtitleId: 0 });
+    assert.strictEqual(stereoPlan.direct, true, "An explicit stereo source track still plays as-is");
+    assert.strictEqual(stereoPlan.query.audioStreamID, 31);
+    test = rig();
+    var surroundRequests = [];
+    test.client.request = function (path, method, query) {
+        surroundRequests.push(JSON.parse(JSON.stringify(query)));
+        return Promise.resolve({ generalDecisionCode: 1001, Metadata: [{ Media: [{ Part: [{ decision: "transcode" }] }] }] });
+    };
+    test.client.streamUrl = function (path, query) {
+        test.calls.push(["url", path, JSON.parse(JSON.stringify(query))]);
+        return "https://synthetic.invalid" + path;
+    };
+    session = playback.create({ client: test.client, adapter: test.adapter, item: surround,
+        settings: { profile: documentedProfile, quality: "original", directPlay: "auto" } });
+    await session.start();
+    assert.strictEqual(surroundRequests[0].protocol, "http", "Original/Auto first asks PMS for the uncapped original");
+    assert.strictEqual(surroundRequests[0].directPlay, 1);
+    assert.strictEqual(surroundRequests[0].audioCodec, undefined, "An HLS audio target must not constrain the direct ask");
+    assert.strictEqual(surroundRequests[0].videoBitrate, undefined);
+    assert(surroundRequests[0]["X-Plex-Client-Profile-Extra"].includes("&subtitleCodec=*)"),
+        "The direct-play augmentation must include Plex's required subtitleCodec field");
+    assert.strictEqual(surroundRequests.length, 2, "A PMS refusal still gets its own HLS decision");
+    var surroundStart = test.calls.find(function (call) { return call[0] === "url"; });
+    assert.strictEqual(surroundRequests[1].protocol, "hls");
+    assert.strictEqual(surroundRequests[1].audioCodec, "aac,ac3,eac3");
+    assert.deepStrictEqual(surroundStart[2], surroundRequests[1],
+        "The actual HLS start must carry exactly the decided audio/profile/session/track request");
+    assert(!test.calls.some(function (call) { return call[0] === "streams"; }),
+        "Default surround playback must not mutate the account's track choice");
+    await session.stop();
     var uhdHevc = { container: "mkv", videoCodec: "hevc", audioCodec: "eac3", width: 3840, height: 1600, bitrate: 14500 };
     assert.strictEqual(ladderPlan(uhdHevc, "original").direct, true, "Original plays the 1600-line HEVC as-is");
     var converted = ladderPlan(uhdHevc, "1080");
