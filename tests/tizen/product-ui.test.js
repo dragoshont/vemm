@@ -732,6 +732,16 @@ async function run() {
         assert.strictEqual(hudTimers.size, 0, "Remote activity during buffering must not arm hiding");
         listener.onbufferingcomplete();
         assert.strictEqual(hudTimers.size, 1, "Buffering completion must restart hiding");
+        hideHud();
+        listener.oncurrentplaytime(12000);
+        listener.onbufferingcomplete();
+        assert.strictEqual(window.document.querySelector(".player-hud").hidden, true,
+            "Automatic clock ticks and duplicate buffering completion must not reveal a hidden HUD");
+        assert.strictEqual(hudTimers.size, 0, "A duplicate completion must not restart the hide timer");
+        listener.onbufferingstart();
+        assert.strictEqual(window.document.querySelector(".player-hud").hidden, false);
+        listener.onbufferingcomplete();
+        assert.strictEqual(hudTimers.size, 1, "A new buffer fill must still restart HUD hiding");
         click("Pause / Play");
         await settle();
         assert.strictEqual(state, "PAUSED");

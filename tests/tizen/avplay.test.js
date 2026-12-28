@@ -56,19 +56,82 @@ async function run() {
 
     native = fake();
     var prepare;
-    native.prepareAsync = function (success) { prepare = success; };
+    var preparingNative = false;
+    var nativeClose = native.close;
+    native.prepareAsync = function (success) {
+        preparingNative = true;
+        prepare = function () { preparingNative = false; success(); };
+    };
+    native.close = function () {
+        assert.strictEqual(preparingNative, false, "Native close must wait until prepareAsync settles");
+        nativeClose();
+    };
     adapter = av.create({ avplay: native });
     var pending = adapter.open("https://synthetic.invalid");
-    adapter.close();
-    await assert.rejects(pending, /cancelled/);
+    var cancelledPrepare = assert.rejects(pending, /cancelled/);
+    var closing = adapter.close();
+    assert.strictEqual(adapter.snapshot().state, "closing");
+    assert(!native.calls.includes("close"), "Back must cancel logical preparation without native teardown in flight");
+    await cancelledPrepare;
     prepare();
+    await closing;
+    assert.strictEqual(adapter.snapshot().state, "idle");
     assert(!native.calls.includes("play"), "Stale prepare callback must not start playback");
 
     native = fake();
-    native.prepareAsync = function () {};
+    var prepares = [];
+    native.prepareAsync = function (success) { prepares.push(success); };
+    adapter = av.create({ avplay: native });
+    var oldOpen = adapter.open("https://synthetic.invalid/old", 0);
+    var oldCancelled = assert.rejects(oldOpen, /cancelled/);
+    var firstReplacement = adapter.open("https://synthetic.invalid/first", 0);
+    var firstCancelled = assert.rejects(firstReplacement, /cancelled/);
+    var latestReplacement = adapter.open("https://synthetic.invalid/latest", 0);
+    assert.strictEqual(prepares.length, 1, "Multiple replacement requests cannot overlap the native prepare");
+    prepares[0]();
+    for (var replacementTick = 0; replacementTick < 8; replacementTick += 1) { await Promise.resolve(); }
+    assert.strictEqual(prepares.length, 2, "Only the latest queued replacement may open");
+    prepares[1]();
+    await latestReplacement;
+    await oldCancelled;
+    await firstCancelled;
+    adapter.close();
+
+    native = fake();
+    prepares = [];
+    native.prepareAsync = function (success) { prepares.push(success); };
+    adapter = av.create({ avplay: native });
+    oldOpen = adapter.open("https://synthetic.invalid/old", 0);
+    oldCancelled = assert.rejects(oldOpen, /cancelled/);
+    var queuedOpen = adapter.open("https://synthetic.invalid/cancelled", 0);
+    var queuedCancelled = assert.rejects(queuedOpen, /cancelled/);
+    closing = adapter.close();
+    prepares[0]();
+    await closing;
+    await oldCancelled;
+    await queuedCancelled;
+    assert.strictEqual(prepares.length, 1, "Back must cancel a replacement waiting on native teardown");
+    assert.strictEqual(adapter.snapshot().state, "idle");
+
+    native = fake();
+    var failPrepare;
+    native.prepareAsync = function (success, failure) { failPrepare = failure; };
     adapter = av.create({ avplay: native, prepareTimeout: 5 });
     await assert.rejects(adapter.open("https://synthetic.invalid"), /prepare-timeout/);
-    adapter.close();
+    await assert.rejects(adapter.close(), /prepare-close-timeout/);
+    assert(!native.calls.includes("close"), "A lost prepare callback must not authorize native close");
+    failPrepare();
+    assert.strictEqual(adapter.snapshot().state, "idle", "Late native settlement releases the retained prepare owner");
+
+    native = fake();
+    adapter = av.create({ avplay: native });
+    await adapter.open("https://synthetic.invalid", 0);
+    native.getState = function () { return "IDLE"; };
+    native.close = function () { throw new Error("Synthetic IDLE close refusal"); };
+    assert.throws(function () { adapter.close(); }, function (failure) { return failure.code === "avplay-close-stopped"; },
+        "An observed stopped native player can be left, but unconfirmed close must still be reported");
+    assert(native.calls.includes("stop"), "Completion in IDLE still needs the documented stop operation");
+    assert.strictEqual(adapter.snapshot().state, "idle");
 
     native = fake();
     adapter = av.create({ avplay: native });
@@ -116,6 +179,27 @@ async function run() {
     assert.strictEqual(adapter.snapshot().state, "playing", "A resume that never lands still plays rather than hanging");
     await new Promise(function (done) { setTimeout(done, 30); });
     assert(events.some(function (event) { return event.type === "resume-failed"; }), "A lost resume position must be reported");
+    adapter.close();
+
+    native = fake();
+    events = [];
+    adapter = av.create({ avplay: native, onEvent: function (event) { events.push(event); } });
+    await adapter.open("https://synthetic.invalid/stream", 0);
+    native.send("onbufferingstart");
+    native.send("onbufferingstart");
+    native.send("oncurrentplaytime", 1000);
+    native.send("oncurrentplaytime", 2000);
+    native.send("onbufferingcomplete");
+    native.send("onbufferingcomplete");
+    assert.deepStrictEqual(events.filter(function (event) { return event.type === "buffering"; }).map(function (event) {
+        return event.detail;
+    }), [true, false], "A moving clock can end a missed fill once; automatic ticks cannot repeatedly reveal the HUD");
+    native.send("onbufferingstart");
+    native.send("oncurrentplaytime", 2000);
+    assert.strictEqual(events.filter(function (event) { return event.type === "buffering"; }).length, 3,
+        "An unchanged playhead cannot prove that a new buffer fill finished");
+    native.send("oncurrentplaytime", 3000);
+    assert.strictEqual(events.filter(function (event) { return event.type === "buffering"; }).length, 4);
     adapter.close();
     console.log("Tizen AVPlay state/cancellation/seek tests: passed");
 }

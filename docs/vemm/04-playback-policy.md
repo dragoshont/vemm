@@ -78,6 +78,24 @@ selection succeeds. Off creates a new session and retires that override.
 Host regressions cover these transitions; embedded-track output still needs
 the reporter's exact-model retest.
 
+## Prepare and teardown
+
+Back retires logical playback callbacks immediately. Native `prepareAsync`
+ownership is retained until its success/error callback, so stop/close and a
+replacement open cannot overlap that operation. A missing callback produces a
+bounded cleanup error, not permission to close the in-flight native player.
+
+After preparation, teardown calls the documented stop operation even when
+completion left AVPlay in IDLE. If close then fails but a fresh native state
+read confirms IDLE, playback can leave that stopped session and reuse AVPlay's
+documented IDLE open path. Unconfirmed close is still surfaced after Plex
+cleanup; it is not labelled successful native destruction.
+
+Buffering notifications are transitions, not clock ticks. An advancing
+PLAYING clock can finish a fill whose completion callback was missed, once.
+That removes the stale buffering/HUD condition; it does not prove video-plane
+output or resolve a model-specific audio-only decode failure.
+
 ## Diagnostics and privacy
 
 Stats for nerds may show mode, reason, fallback and evidence class. It must not

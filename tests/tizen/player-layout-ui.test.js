@@ -84,7 +84,11 @@ function playerFixture(trackOptions) {
                 pause: function () { state = "paused"; return Promise.resolve(); },
                 play: function () { plays += 1; state = "playing"; return Promise.resolve(); },
                 seek: function (position) { seeks.push(position); return Promise.resolve(position); },
-                stop: function () { state = "idle"; return Promise.resolve(item); },
+                stop: function () {
+                    state = "idle";
+                    return trackOptions && trackOptions.stopFailure ?
+                        Promise.reject(new Error("Synthetic native cleanup was not confirmed")) : Promise.resolve(item);
+                },
                 selection: function () { return { audioId: 11, subtitleId: 21 }; },
                 subtitles: function (enabled) { nativeSubtitles = !!enabled; },
                 subtitlesEnabled: function () { return nativeSubtitles; },
@@ -341,6 +345,20 @@ async function failedPlayerRecoveryRestartsThePipeline() {
     } finally { app.dom.window.close(); }
 }
 
+async function stoppedNativeCleanupFailureRemainsVisible() {
+    var app = playerFixture({ stopFailure: true });
+    try {
+        await app.settle();
+        app.click("More");
+        app.click("Stop and return to details");
+        await app.settle();
+        assert.strictEqual(app.document.body.className, "", "An observed stopped native player must not freeze navigation");
+        assert(app.document.getElementById("status").classList.contains("status-error"));
+        assert(app.document.getElementById("status").textContent.indexOf("cleanup was not confirmed") !== -1,
+            "Unconfirmed native close must remain visible after returning to details");
+    } finally { app.dom.window.close(); }
+}
+
 async function run() {
     await hudAndPanels();
     await upNextAndTracks();
@@ -348,6 +366,7 @@ async function run() {
     await subtitleTimingUsesTrackBounds();
     await subtitleTimingZeroDetentAndTrackAvailability();
     await failedPlayerRecoveryRestartsThePipeline();
+    await stoppedNativeCleanupFailureRemainsVisible();
     console.log("Tizen LG-style player HUD, panels, Up Next, tracks, timing, stats and recovery: passed (synthetic player)");
 }
 run().catch(function (error) { console.error(error.stack || error); process.exitCode = 1; });

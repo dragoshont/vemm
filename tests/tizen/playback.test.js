@@ -223,6 +223,39 @@ async function run() {
     await session.seek(15000);
     await session.stop();
     assert.strictEqual(session.subtitlesEnabled(), false, "Stopped sessions no longer own native subtitle output");
+    var delayedClose = rig();
+    var finishClose;
+    var immediateClose = delayedClose.adapter.close;
+    delayedClose.adapter.close = function () {
+        return new Promise(function (resolve) {
+            finishClose = function () { immediateClose(); resolve(); };
+        });
+    };
+    var closingSession = playback.create({ client: delayedClose.client, adapter: delayedClose.adapter, item: item });
+    await closingSession.start();
+    var deferredStop = closingSession.stop();
+    assert.strictEqual(closingSession.stop(), deferredStop, "Repeated Stop must retain the in-flight native cleanup promise");
+    for (var closeTick = 0; closeTick < 20; closeTick += 1) { await Promise.resolve(); }
+    assert(!delayedClose.calls.some(function (call) { return call[0] === "cleanup" || call[0] === "readback"; }),
+        "The replacement boundary must wait for native preparation and teardown, not just its stopped timeline");
+    finishClose();
+    await deferredStop;
+    assert(delayedClose.calls.some(function (call) { return call[0] === "cleanup"; }));
+
+    var refusedClose = rig();
+    var closeError = new Error("Synthetic native cleanup was not confirmed");
+    var refusedEvents = [];
+    var stoppedClose = refusedClose.adapter.close;
+    refusedClose.adapter.close = function () { stoppedClose(); throw closeError; };
+    var refusedSession = playback.create({ client: refusedClose.client, adapter: refusedClose.adapter, item: item,
+        onEvent: function (event) { refusedEvents.push(event); } });
+    await refusedSession.start();
+    await assert.rejects(refusedSession.stop(), function (error) { return error === closeError; });
+    assert(refusedClose.calls.some(function (call) { return call[0] === "cleanup"; }));
+    assert(refusedClose.calls.some(function (call) { return call[0] === "readback"; }),
+        "A confirmed stopped native player must still reconcile Plex before surfacing its unconfirmed close");
+    assert(!refusedEvents.some(function (event) { return event.type === "progress-error"; }),
+        "A native close refusal is not a failed Plex read-back");
     var negotiated = rig();
     negotiated.client.request = function () {
         return Promise.resolve({ generalDecisionCode: 1001, Metadata: [{ Media: [{

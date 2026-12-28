@@ -3222,7 +3222,7 @@
                     showHud();
                 }
             }).catch(function (error) {
-                if (player === ownPlayer) { showPlayerError(error); }
+                if (player === ownPlayer && !playerClosing) { showPlayerError(error); }
             });
         } catch (error) {
             document.body.className = "";
@@ -3317,9 +3317,11 @@
         var item = playerItem;
         var client = playerClient;
         var safeToLeave = true;
+        var closeFailure = null;
         return closing.stop().then(function (metadata) { item = metadata || item; }, function (error) {
-            showPlayerError(error);
+            closeFailure = error;
             safeToLeave = closing.snapshot().state === "idle";
+            if (!safeToLeave) { showPlayerError(error); }
         }).then(function () {
             if (!safeToLeave) { playerClosing = false; showHud(); return; }
             player = null;
@@ -3329,6 +3331,7 @@
             if (typeof after === "function") { after(); }
             else { renderDetail(item, client); }
             if (typeof after !== "function") { musicQueue = null; }
+            if (closeFailure) { setStatus(errorText(closeFailure), true); }
         });
     }
 
