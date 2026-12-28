@@ -141,7 +141,7 @@ function boot(storage, options) {
         return titles;
     }
     async function settle() { for (var i = 0; i < 80; i += 1) { await Promise.resolve(); } }
-    return { screen: screen, status: status, find: find, click: click, settle: settle, record: record, cardTitles: cardTitles,
+    return { screen: screen, status: status, i18n: window.VemmI18n, find: find, click: click, settle: settle, record: record, cardTitles: cardTitles,
         focused: function () { return document.activeElement; }, listeners: listeners,
         key: function (code) { listeners.keydown({ keyCode: code, preventDefault: function () {} }); },
         labels: function () { return screen.querySelectorAll().map(function (node) { return node.textContent; }); } };
@@ -288,7 +288,41 @@ function legacyLogsArePurgedAtStartup() {
     assert(storage.getItem("vemm-tizen-error-log"), "The app must not claim failed legacy deletion succeeded");
 }
 
+function diagnosticFailuresRespectTheSavedLanguage() {
+    ["es", "be"].forEach(function (language) {
+        var storage = memoryStorage(savedPrefs({ language: language }));
+        storage.setItem("vemm-tizen-error-log", JSON.stringify([{ at: 1, message: "https://a.invalid/SyntheticTitle" }]));
+        var remove = storage.removeItem;
+        storage.removeItem = function (key) {
+            if (key === "vemm-tizen-error-log") { throw new Error("Synthetic deletion refusal"); }
+            remove(key);
+        };
+        var app = boot(storage);
+        var message = "The diagnostic log could not be deleted. Clear this app's data on the TV and retry.";
+        var translated = app.i18n.text(message);
+        assert.notStrictEqual(translated, message, "Deletion instructions must have a real translation");
+        assert.strictEqual(app.status.textContent, translated, "Startup deletion failure must use the saved language");
+
+        storage = memoryStorage(savedPrefs({ language: language }));
+        storage.setItem("vemm-tizen-dev-mode", "1");
+        app = boot(storage);
+        var save = storage.setItem;
+        var existingLog = storage.getItem("vemm-tizen-error-log");
+        storage.setItem = function (key, value) {
+            if (key === "vemm-tizen-error-log") { throw new Error("Synthetic write refusal"); }
+            save(key, value);
+        };
+        app.listeners.error({ message: "https://a.invalid/SyntheticTitle" });
+        message = "Diagnostic storage is unavailable. Check app storage permissions and retry.";
+        translated = app.i18n.text(message);
+        assert.notStrictEqual(translated, message, "Storage failure instructions must have a real translation");
+        assert.strictEqual(app.status.textContent, translated, "A failed diagnostic write must retain specific localized instructions");
+        assert.strictEqual(storage.getItem("vemm-tizen-error-log"), existingLog, "A failed write must not claim or append a new record");
+    });
+}
+
 async function run() {
+    diagnosticFailuresRespectTheSavedLanguage();
     legacyLogsArePurgedAtStartup();
     await launchesAtThePickerByDefault();
     await opensTheLastProfile();
