@@ -292,8 +292,48 @@ async function run() {
     native = clocked();
     native.pause = function () { native.calls.push("refused pause"); throw new Error("PLAYER_ERROR_INVALID_STATE"); };
     adapter = av.create({ avplay: native });
-    await adapter.open("https://synthetic.invalid/stream", 45000, true, null, { prebuffer: true });
-    assert.strictEqual(adapter.snapshot().state, "playing", "A pause the TV still refuses leaves the stream playing, not failed");
+    await assert.rejects(adapter.open("https://synthetic.invalid/stream", 45000, true, null, { prebuffer: true }),
+        function (failure) { return failure.code === "avplay-pause"; },
+        "A refused paused replacement must fail explicitly, not resolve playing");
+    assert.strictEqual(adapter.snapshot().state, "error");
+    assert.strictEqual(native.getState(), "IDLE", "A failed paused replacement must stop unintended native playback");
+    adapter.close();
+
+    native = fake();
+    native.pause = function () { native.calls.push("refused pause"); throw new Error("PLAYER_ERROR_INVALID_STATE"); };
+    adapter = av.create({ avplay: native });
+    await assert.rejects(adapter.open("https://synthetic.invalid/stream", 0, true),
+        function (failure) { return failure.code === "avplay-pause"; },
+        "The bounded movement deadline must also reject a refused pause");
+    assert.strictEqual(native.calls.filter(function (call) { return call === "refused pause"; }).length, 1,
+        "A pause refusal must not start an unbounded retry");
+    assert.strictEqual(native.getState(), "IDLE");
+    adapter.close();
+
+    native = fake();
+    var oldListener;
+    var setListener = native.setListener;
+    native.setListener = function (value) { oldListener = oldListener || value; setListener(value); };
+    adapter = av.create({ avplay: native });
+    var pausedOpening = adapter.open("https://synthetic.invalid/old", 0, true);
+    var replacedPause = assert.rejects(pausedOpening, /cancelled/);
+    await adapter.open("https://synthetic.invalid/new", 0);
+    oldListener.oncurrentplaytime(1000);
+    await replacedPause;
+    assert.strictEqual(adapter.snapshot().state, "playing", "A cancelled paused open cannot pause its replacement");
+    assert(!native.calls.includes("pause"));
+    adapter.close();
+
+    native = fake();
+    native.pause = function () { throw new Error("PLAYER_ERROR_INVALID_STATE"); };
+    native.stop = function () { throw new Error("Synthetic stop refusal"); };
+    adapter = av.create({ avplay: native });
+    pausedOpening = adapter.open("https://synthetic.invalid/stream", 0, true);
+    var stopRefused = assert.rejects(pausedOpening, function (failure) { return failure.code === "avplay-stop"; },
+        "A native stop refusal must remain an explicit actionable failure");
+    native.send("oncurrentplaytime", 1000);
+    await stopRefused;
+    native.stop = function () { native.close(); };
     adapter.close();
     // A stream error after the start tells why (the native error name) and keeps the last position for a reopen.
     native = fake();

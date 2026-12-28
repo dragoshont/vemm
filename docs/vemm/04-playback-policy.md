@@ -65,11 +65,33 @@ flowchart TD
 Decoder refusal is stronger evidence for the current attempt than the profile
 prediction, but it is not automatically persisted as a universal model rule.
 
+A paused startup or replacement settles only after AVPlay accepts the pause.
+The first moving frame or the three-second movement deadline attempts that
+pause once. Refusal stops native playback and rejects with `avplay-pause`;
+a refused stop is reported as `avplay-stop`, never successful playback.
+Cancellation retires the movement deadline with the owning open generation.
+
+Connection-speed sampling uses the Plex transport's `redirect: "error"` and
+`credentials: "omit"` rules, then verifies the exact final URL before reading.
+It reads at most 32 MiB for at most eight seconds, discards chunks after counting,
+and aborts on completion, failure or cancellation. A changed, missing or
+redirected final URL is not a measurement. Runtimes without abortable fetch and
+incremental body reads fail explicitly; there is no unrestricted XHR fallback.
+Settings identifies that runtime limit rather than reporting a network outage.
+
 ## Diagnostics and privacy
 
 Stats for nerds may show mode, reason, fallback and evidence class. It must not
 show account/server tokens, private origins, titles in routine logs, DUIDs,
 certificate paths or raw native exception strings.
+
+Developer mode persists only fixed event codes, allowlisted app/native error
+codes and scopes, numeric HTTP status and a timestamp. It never stores messages,
+stacks, filenames, URLs or media names. The newest 50 records fit within 16 KiB
+of ASCII JSON. Startup deletes legacy message logs even when developer mode is
+off; it does not attempt regex-based redaction or text migration. Read, write,
+mode-change and verified deletion failures are explicit UI errors, not an empty
+log or a successful clear.
 
 Host tests prove decision contracts and fallback state transitions. They do not
 prove decoder output, HDR, audio, subtitle composition, panel quality or server

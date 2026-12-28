@@ -120,6 +120,7 @@
                     if (ownGeneration !== generation || !pending) { return; }
                     clearTimeout(timer);
                     timer = null;
+                    stopClock();
                     pending = null;
                     generation += 1;
                     transition("error");
@@ -202,18 +203,25 @@
                                     timer = null;
                                     if (!mode.hold) { transition("playing"); watchClock(); }
                                     if ((mode.moving || paused) && !mode.hold) {
-                                        var guard = setTimeout(function () { if (moved) { moved(); } }, 3000);
                                         moved = function () {
-                                            clearTimeout(guard);
-                                            moved = null;
                                             if (ownGeneration !== generation || !pending) { return; }
-                                            pending = null;
-                                            if (paused) {
-                                                try { avplay.pause(); } catch (failure) { resolve(); return; }
+                                            clearTimeout(timer);
+                                            timer = null;
+                                            moved = null;
+                                            if (paused && state !== "paused") {
+                                                try { avplay.pause(); }
+                                                catch (failure) {
+                                                    try { avplay.stop(); } catch (stopFailure) { failed("stop"); return; }
+                                                    failed("pause");
+                                                    return;
+                                                }
+                                                if (ownGeneration !== generation || !pending) { return; }
                                                 transition("paused");
                                             }
+                                            pending = null;
                                             resolve();
                                         };
+                                        timer = setTimeout(function () { if (moved) { moved(); } }, 3000);
                                     } else { pending = null; resolve(); }
                                 } catch (failure) { failed("play"); return; }
                                 if (!resumed) { seekWhilePlaying(); }
