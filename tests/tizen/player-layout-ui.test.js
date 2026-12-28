@@ -714,6 +714,35 @@ async function bufferSizeIsChosenFromMoreAndRestartsTheStream() {
     } finally { app.dom.window.close(); }
 }
 
+async function refusedBufferSettingsAreVisible() {
+    for (var scenario of [
+        { buffer: { play: 1, resume: 3, playApplied: false, resumeApplied: false },
+            text: "TV default to start or seek, TV default after a stall" },
+        { buffer: { play: 1, resume: 3, playApplied: true, resumeApplied: false },
+            text: "1 s to start or seek, TV default after a stall" },
+        { buffer: { play: 0.5, resume: 3, playApplied: true, resumeApplied: true, fallback: true },
+            text: "1 s to start or seek, 3 s after a stall (the TV refused 0.5 s)" }
+    ]) {
+        var app = playerFixture({ buffer: scenario.buffer, preferences: { minBuffer: scenario.buffer.play } });
+        try {
+            await app.settle();
+            app.window.VemmDevMode = require("../../samsung/Vemm/js/dev-mode.js");
+            app.window.localStorage.setItem("vemm-tizen-dev-mode", "1");
+            app.click("More");
+            app.click("Stats for nerds");
+            assert(app.document.getElementById("playback-stats").textContent.includes(scenario.text),
+                "Stats must distinguish accepted settings from native defaults");
+            app.click("Close");
+            app.window.localStorage.removeItem("vemm-tizen-dev-mode");
+            app.click("More");
+            app.click("Minimum buffer: " + scenario.buffer.play + " s");
+            var note = app.document.querySelector("#player-menu .help-text");
+            assert(note && note.textContent.includes(scenario.text), "The buffer menu explains refusal without developer mode");
+            assert.strictEqual(app.saved.length, 0, "Native refusal must not silently rewrite the viewer's preference");
+        } finally { app.dom.window.close(); }
+    }
+}
+
 async function moreMenuOrder() {
     var app = playerFixture();
     try {
@@ -839,6 +868,53 @@ async function introAndCreditsModes() {
         app.callbacks.avplay.onEvent({ type: "time", position: 56000, duration: item.duration });
         assert(app.document.querySelector(".skip-marker"), "Credits still follow the default Skip button");
     } finally { app.dom.window.close(); }
+}
+
+async function automaticIntroWaitsForStartupMovement() {
+    for (var pendingStart of [true, false]) {
+        var app = playerFixture({ pendingStart: pendingStart,
+            markers: [{ id: 1, type: "intro", startTimeOffset: 40000, endTimeOffset: 52000 }],
+            preferences: { skipIntro: "auto" } });
+        try {
+            var send = function (position) {
+                app.callbacks.avplay.onEvent({ type: "time", position: position, duration: item.duration });
+            };
+            if (pendingStart) {
+                send(45000);
+                await app.settle();
+                assert.deepStrictEqual(app.seeks, [], "A callback during prepare must not seek or consume the intro");
+                app.finishStart();
+            }
+            await app.settle();
+            send(45000);
+            await app.settle();
+            assert.deepStrictEqual(app.seeks, [], "Started with a stationary clock is not a frame ready for automatic seek");
+            send(44000);
+            await app.settle();
+            assert.deepStrictEqual(app.seeks, [], "A backward clock correction must not trigger the intro");
+            send(45500);
+            await app.settle();
+            assert.deepStrictEqual(app.seeks, [52000], "The unconsumed intro skips after the first advancing startup clock");
+            send(47000);
+            await app.settle();
+            assert.deepStrictEqual(app.seeks, [52000], "The deferred automatic skip still runs only once");
+        } finally { app.dom.window.close(); }
+    }
+    var paused = playerFixture({ markers: [{ id: 1, type: "intro", startTimeOffset: 40000, endTimeOffset: 52000 }],
+        preferences: { skipIntro: "auto" } });
+    try {
+        paused.click("Pause / Play");
+        await paused.settle();
+        paused.callbacks.avplay.onEvent({ type: "time", position: 45500, duration: item.duration });
+        await paused.settle();
+        assert.strictEqual(paused.pauses(), 1, "Startup still applies the viewer's pending pause");
+        assert.deepStrictEqual(paused.seeks, [], "An automatic intro cannot override that pause");
+        paused.click("Pause / Play");
+        await paused.settle();
+        paused.callbacks.avplay.onEvent({ type: "time", position: 46000, duration: item.duration });
+        await paused.settle();
+        assert.deepStrictEqual(paused.seeks, [52000], "The intro remains available when playback resumes");
+    } finally { paused.dom.window.close(); }
 }
 
 async function upFromProgressHidesTheHud() {
@@ -1260,10 +1336,12 @@ async function run() {
     await previewEndsAtAndScreensaver();
     await bufferingShowsPercent();
     await bufferSizeIsChosenFromMoreAndRestartsTheStream();
+    await refusedBufferSettingsAreVisible();
     await moreMenuOrder();
     await seeksShowTheTargetAndNoStatus();
     await pauseWaitsForThePicture();
     await introAndCreditsModes();
+    await automaticIntroWaitsForStartupMovement();
     await upFromProgressHidesTheHud();
     await hudAndPanels();
     await playerControlsShareOneRow();

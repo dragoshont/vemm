@@ -1012,21 +1012,52 @@
             },
             // The preview-thumbnail index (BIF) of a part: its bytes, or null when the server has none.
             previewIndex: function (partId) {
-                return timedFetch(fetchRequest, baseUrl + "/library/parts/" + key(partId) + "/indexes/sd", {
+                var path = baseUrl + "/library/parts/" + key(partId) + "/indexes/sd";
+                var preview = requestScope();
+                var reader = null;
+                var cancelled = false;
+                var completed = false;
+                function cancel() {
+                    if (completed || cancelled) { return; }
+                    cancelled = true;
+                    preview.cancel();
+                    if (reader && reader.readyState === 1) { reader.abort(); }
+                }
+                function finish() {
+                    completed = true;
+                    if (reader) { reader.onload = reader.onerror = reader.onabort = null; }
+                    reader = null;
+                    var index = scope.pending.indexOf(cancel);
+                    if (index !== -1) { scope.pending.splice(index, 1); }
+                }
+                // Closing one preview must not cancel the session's other metadata/timeline requests.
+                scope.pending.push(cancel);
+                var pending = timedFetch(fetchRequest, path, {
                     credentials: "omit", redirect: "error", headers: { "X-Plex-Token": token }
-                }, scope, 32 * 1024 * 1024).then(function (response) {
+                }, preview, 32 * 1024 * 1024).then(function (response) {
                     if (response.status === 404) { return null; }
                     if (!response.ok) { throw new Error("Plex refused the preview index (HTTP " + response.status + ")."); }
                     return response.blob();
                 }).then(function (blob) {
+                    if (cancelled) { throw requestCancelled(); }
                     if (!blob) { return null; }
                     return new Promise(function (resolve, reject) {
-                        var reader = new FileReader();
-                        reader.onload = function () { resolve(reader.result); };
+                        reader = new FileReader();
+                        reader.onload = function () { if (!completed && !cancelled) { resolve(reader.result); } };
                         reader.onerror = function () { reject(new Error("The preview index could not be read.")); };
+                        reader.onabort = function () { reject(requestCancelled()); };
                         reader.readAsArrayBuffer(blob);
                     });
+                }).then(function (bytes) {
+                    finish();
+                    if (cancelled) { throw requestCancelled(); }
+                    return bytes;
+                }, function (error) {
+                    finish();
+                    throw error;
                 });
+                pending.cancel = cancel;
+                return pending;
             },
             subtitleText: function (id, codec) {
                 if (["srt", "subrip", "webvtt"].indexOf(codec) === -1) {

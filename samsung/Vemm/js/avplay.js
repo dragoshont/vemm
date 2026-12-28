@@ -130,18 +130,25 @@
         }
         // AVPlay accepts buffering parameters only in IDLE: after open and before prepare. buffer is
         // { play, resume } in seconds, with playBytes for a play value under a second (see
-        // VemmPlayback.buffering); without one the TV decides. A refused value would leave the TV's own,
-        // much larger default, so the play buffer falls back to 1 s; buffer.fallback records that.
+        // VemmPlayback.buffering); without one the TV decides. A refused play value falls back to 1 s.
+        // Record both outcomes on every open: refusal of that fallback or the resume value leaves TV defaults.
         function setBuffering(buffer) {
             if (!buffer) { return; }
+            delete buffer.fallback;
             function set(option, unit, amount) {
-                if (typeof amount !== "number" || !(amount > 0)) { return false; }
+                if (typeof amount !== "number" || !isFinite(amount) || amount <= 0 ||
+                        Math.floor(amount) !== amount || amount > 4294967295) { return false; }
                 try { avplay.setBufferingParam(option, unit, amount); return true; } catch (failure) { return false; }
             }
-            var play = buffer.play < 1 ? set("PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_BYTE", buffer.playBytes) :
-                set("PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_SECOND", buffer.play);
-            if (!play && buffer.play > 0 && buffer.play !== 1) { buffer.fallback = set("PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_SECOND", 1); }
-            set("PLAYER_BUFFER_FOR_RESUME", "PLAYER_BUFFER_SIZE_IN_SECOND", buffer.resume);
+            var validPlay = typeof buffer.play === "number" && isFinite(buffer.play) && buffer.play > 0;
+            buffer.playApplied = validPlay && (buffer.play < 1 ?
+                set("PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_BYTE", buffer.playBytes) :
+                set("PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_SECOND", buffer.play));
+            if (!buffer.playApplied && validPlay && buffer.play !== 1) {
+                buffer.fallback = set("PLAYER_BUFFER_FOR_PLAY", "PLAYER_BUFFER_SIZE_IN_SECOND", 1);
+                buffer.playApplied = buffer.fallback;
+            }
+            buffer.resumeApplied = set("PLAYER_BUFFER_FOR_RESUME", "PLAYER_BUFFER_SIZE_IN_SECOND", buffer.resume);
         }
         function stopClock() {
             if (clock !== null) { clearInterval(clock); clock = null; }
@@ -258,7 +265,7 @@
                                 }
                                 notify("time");
                                 if (state === "playing" && position > previous) { bufferChanged(false); }
-                                if (moved) { moved(); }
+                                if (moved && state === "playing" && position > previous) { moved(); }
                             }
                         },
                         onsubtitlechange: function (length, text) {
