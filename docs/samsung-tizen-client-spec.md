@@ -20,7 +20,10 @@ Reset all Home layouts recovery. See [the architecture contract](vemm/03-archite
 for identity, retention and reset rules.
 Watched/unwatched confirmations now compare read-back metadata with the selected
 movie/episode or show/season scope. An accepted request whose read-back has not
-changed is explicitly unconfirmed, not reported as success. These behaviors
+changed is explicitly unconfirmed, not reported as success. For movies/episodes,
+fully watched uses the same predicate as the detail actions: a positive watched
+count and no remaining resume offset. No unconfirmed write is replayed automatically.
+These behaviors
 have synthetic DOM regressions; named-TV and disposable-server acceptance remain open.
 
 The focused [upstream-readiness backlog](samsung-upstream-readiness.md) separates remaining

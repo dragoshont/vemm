@@ -2336,9 +2336,7 @@
         }
         if (["movie", "episode", "show", "season"].indexOf(item.type) !== -1) {
             // LG parity: the toggle that applies is a direct hero action; its opposite stays in More.
-            var leafCount = Number(item.leafCount) || 0;
-            var fullyWatched = item.type === "show" || item.type === "season" ?
-                leafCount > 0 && Number(item.viewedLeafCount) >= leafCount : Number(item.viewCount) > 0 && !item.viewOffset;
+            var fullyWatched = isFullyWatched(item);
             detailAction(fullyWatched ? more : actions, "Mark watched", "watched", function () { confirmWatchAction(item, client, "watched"); });
             detailAction(fullyWatched ? actions : more, "Mark unwatched", "unwatched", function () { confirmWatchAction(item, client, "unwatched"); });
         }
@@ -2447,6 +2445,12 @@
         if (playable && !restoringFocus) { primary.focus(); }
     }
 
+    function isFullyWatched(item) {
+        return item.type === "show" || item.type === "season" ?
+            Number(item.leafCount) > 0 && Number(item.viewedLeafCount) >= Number(item.leafCount) :
+            Number(item.viewCount) > 0 && !item.viewOffset;
+    }
+
     function confirmWatchAction(item, client, action) {
         visit(function () {
             var generation = ++viewGeneration;
@@ -2485,8 +2489,7 @@
                         if (action !== "remove") {
                             var aggregate = item.type === "show" || item.type === "season";
                             var count = Number(aggregate ? updated.viewedLeafCount : updated.viewCount) || 0;
-                            var matches = action === "watched" ?
-                                aggregate ? Number(updated.leafCount) > 0 && count >= Number(updated.leafCount) : count > 0 :
+                            var matches = action === "watched" ? isFullyWatched(updated) :
                                 count === 0 && (aggregate || !Number(updated.viewOffset));
                             if (String(updated.ratingKey) !== String(item.ratingKey) || updated.type !== item.type || !matches) {
                                 setStatus("The requested watched state is not yet confirmed by Plex. Refresh details before retrying.", true);
