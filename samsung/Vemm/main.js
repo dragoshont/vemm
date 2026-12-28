@@ -75,6 +75,7 @@
     var scrubReturnFocus = null;
     var nextTimer = null;
     var playerClosing = false;
+    var playerStop = null;
     var lastAction = 0;
     var scrubTarget = null;
     var scrubRepeats = 0;
@@ -127,8 +128,9 @@
     var suspendedView = null;
     var foregroundRecovery = null;
     // The background start of the focused Play control (preloadOnFocus).
-    var preload = window.VemmPreload ? window.VemmPreload.create() :
-        { arm: function () {}, cancel: function () {}, take: function () { return null; } };
+    var preload = window.VemmPreload ? window.VemmPreload.create({
+        onError: function (error) { setStatus(errorText(error), true, error); }
+    }) : { arm: function () {}, cancel: function () {}, take: function () { return null; }, settled: function () { return null; } };
     var subtitleSearchGeneration = 0;
     var preferences = { quality: "original", nextEpisode: "countdown", language: "en", continueAction: "details",
         skipInterval: 10, subtitleSize: "medium", subtitlePosition: "low", subtitleColor: "white",
@@ -5269,13 +5271,13 @@
     // its server conversion. load() gives { item, offset } (full metadata), or null for no preload.
     function preloadOnFocus(node, client, load) {
         node.addEventListener("focus", function () {
-            preload.arm(function () {
+            preload.arm(function (alive) {
                 var loading = !player && !playerClosing && !document.hidden && window.webapis && window.webapis.avplay && load();
                 return loading && loading.then(function (target) {
-                    if (!target || player || playerClosing || rememberedTracks(target.item, 0)) { return null; }
+                    if (!target || !alive() || document.hidden || player || playerClosing || rememberedTracks(target.item, 0)) { return null; }
                     var pipeline = playbackPipeline(target.item, client, playbackSettings(target.offset, 0));
                     pipeline.ready = pipeline.session.prepare();
-                    pipeline.discard = function () { pipeline.session.stop().catch(function () { /* nothing to report */ }); };
+                    pipeline.discard = function () { return pipeline.session.stop(); };
                     return pipeline;
                 });
             });
@@ -5326,6 +5328,7 @@
         var settings = playbackSettings(offset, mediaIndex, trackOptions);
         // The background start of exactly this, if there is one; any other is discarded here.
         var pipeline = preload.take(preloadKey(item, settings));
+        var preloadCleanup = preload.settled();
         if (item.type === "track" && (!musicQueue || musicQueue.current().ratingKey !== item.ratingKey)) {
             musicQueue = window.VemmQueue.create([item]);
             queueShuffle = false; queueRepeat = "off";
@@ -5608,15 +5611,19 @@
                 }
             };
             ownPlayer = pipeline.session;
-            if ((item.type === "movie" || item.type === "episode") && !listQueue && currentServerId &&
-                    client === currentClient && client.createVideoPlayQueue) {
-                var queueSettings = playerSettings;
-                client.createVideoPlayQueue(currentServerId, item.ratingKey).then(function (queue) {
-                    if (playerSettings === queueSettings) { queueSettings.playQueue = queue; }
-                }).catch(function () { /* the queue is optional; playback and progress continue without it */ });
-            }
             player = ownPlayer;
-            player.start().then(function () {
+            function startOwned() {
+                if (player !== ownPlayer || playerClosing) { throw new Error("Playback was cancelled."); }
+                if ((item.type === "movie" || item.type === "episode") && !listQueue && currentServerId &&
+                        client === currentClient && client.createVideoPlayQueue) {
+                    var queueSettings = playerSettings;
+                    client.createVideoPlayQueue(currentServerId, item.ratingKey).then(function (queue) {
+                        if (playerSettings === queueSettings) { queueSettings.playQueue = queue; }
+                    }).catch(function () { /* the queue is optional; playback and progress continue without it */ });
+                }
+                return ownPlayer.start();
+            }
+            (preloadCleanup ? preloadCleanup.then(startOwned) : startOwned()).then(function () {
                 if (player === ownPlayer) {
                     setStatus("");
                     startup.started = true;
@@ -5625,7 +5632,7 @@
                     showHud();
                 }
             }).catch(function (error) {
-                if (player !== ownPlayer) { return; }
+                if (player !== ownPlayer || playerClosing) { return; }
                 // A reopen after a drop that fails without an answer from Plex is the connection again: wait on.
                 // It does not count as a try that played, and the next one waits a little.
                 if (reopened && connectionFailure(error)) {
@@ -5775,7 +5782,15 @@
     }
 
     function stopPlayer(after) {
-        if (!player || playerClosing) { return Promise.resolve(); }
+        var continuation = typeof after === "function" ? after : null;
+        if (playerStop) {
+            playerStop.after = continuation;
+            musicLoading = false;
+            return playerStop.promise;
+        }
+        if (!player) { return Promise.resolve(); }
+        var stopping = { after: continuation, generation: viewGeneration, promise: null };
+        playerStop = stopping;
         playerClosing = true;
         playerStarting = false;
         pauseWanted = null;
@@ -5803,21 +5818,30 @@
         var item = playerItem;
         var client = playerClient;
         var safeToLeave = true;
+        var closeFailure = null;
         playerSkipRefresh = null;
-        return closing.stop().then(function (metadata) { item = metadata || item; }, function (error) {
-            showPlayerError(error);
+        stopping.promise = closing.stop().then(function (metadata) { item = metadata || item; }, function (error) {
+            closeFailure = error;
             safeToLeave = closing.snapshot().state === "idle";
+            if (!safeToLeave && player === closing && stopping.generation === viewGeneration) { showPlayerError(error); }
         }).then(function () {
+            if (playerStop !== stopping || player !== closing) { return; }
+            playerStop = null;
+            var current = stopping.generation === viewGeneration;
+            var next = current ? stopping.after : null;
+            stopping.after = null;
             dropStill();
             if (!safeToLeave) { playerClosing = false; showHud(); return; }
             player = null;
             showHud();
             playerClosing = false;
             document.body.className = "";
-            if (typeof after === "function") { after(); }
-            else { renderDetail(item, client); }
-            if (typeof after !== "function") { musicQueue = null; }
+            if (next) { next(); }
+            else if (current) { renderDetail(item, client); }
+            if (!next) { musicQueue = null; musicLoading = false; }
+            if (closeFailure && current) { setStatus(errorText(closeFailure), true, closeFailure); }
         });
+        return stopping.promise;
     }
 
     // Restart playback at the current position with an explicit track choice. `cues` keeps an
@@ -7099,6 +7123,11 @@
 
     function onKeyDown(event) {
         var key = event.keyCode;
+        if (playerStop && [10009, 27, 8, 413].indexOf(key) !== -1) {
+            event.preventDefault();
+            stopPlayer();
+            return;
+        }
         if (key === 40 && homeFinish) { homeFinish(); }
         var active = document.activeElement;
         if (player && [13, 37, 38, 39, 40, 415, 19, 10252, 413, 417, 412].indexOf(key) !== -1) {
@@ -7238,10 +7267,11 @@
         }
         if (player && [415, 19, 10252, 413, 417, 412].indexOf(key) !== -1) {
             event.preventDefault();
+            if (key === 413) { stopPlayer(); return; }
+            if (playerClosing) { return; }
             if (Date.now() - lastAction < 150) { return; }
             lastAction = Date.now();
-            if (key === 413) { stopPlayer(); }
-            else if (key === 417 || key === 412) {
+            if (key === 417 || key === 412) {
                 seekPlayer(key === 417 ? preferences.skipInterval * 1000 : -preferences.skipInterval * 1000);
             }
             else if (key === 415 && (playerWaiting() ? !wantsPause() : player.snapshot().state !== "paused")) { return; }

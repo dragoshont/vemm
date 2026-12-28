@@ -71,6 +71,17 @@ pause once. Refusal stops native playback and rejects with `avplay-pause`;
 a refused stop is reported as `avplay-stop`, never successful playback.
 Cancellation retires the movement deadline with the owning open generation.
 
+All adapters over the same native AVPlay share its owner, including focus
+preloads. Stop cancels logical work immediately but joins an outstanding native
+prepare until its actual success/error callback before stopping or closing.
+A missing callback produces a bounded `avplay-prepare-close-timeout` failure;
+the unsafe owner remains retained, with no forced close or second open.
+Native close must read back `NONE`: stopped `IDLE` is not successful destruction.
+Preload discard joins cleanup before another start and cannot replace a live
+owner's listener. Later Stop, Back, background and pagehide retire queued
+replacement/queue intentions without abandoning the native cleanup owner.
+Foreground return restores details, never a cancelled playback intention.
+
 Native subtitle output belongs to the playback session. PMS-selected subtitles
 remain burned or app-rendered; default starts and explicit Off silence AVPlay's
 automatic text track. Only a successful Device TEXT choice enables native cues,

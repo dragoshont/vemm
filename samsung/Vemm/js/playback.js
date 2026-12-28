@@ -279,6 +279,7 @@
         var buffer = null;
         var prebuffer = true;
         var preparing = null;
+        var stopPromise = null;
 
         function report(state) {
             if (!started) { return Promise.resolve(); }
@@ -313,19 +314,22 @@
         }
 
         function stop() {
-            if (closed || stopping) { return reportChain; }
+            if (closed || stopping) { return stopPromise || reportChain; }
             stopping = true;
             nativeSubtitlesEnabled = false;
             if (interval !== null) { clearInterval(interval); interval = null; }
             var stopped = report("stopped");
-            try {
-                adapter.close();
+            var closing;
+            try { closing = adapter.close(); }
+            catch (error) { closing = Promise.reject(error); }
+            stopPromise = Promise.resolve(closing).then(function () {
                 closed = true;
-            } catch (error) {
+                return stopped;
+            }, function (error) {
                 stopping = false;
-                return Promise.reject(error);
-            }
-            return stopped.then(function () {
+                stopPromise = null;
+                throw error;
+            }).then(function () {
                 if (!selection.direct && allocated) {
                     return client.stopTranscode(selection.session, selection.kind).catch(function (error) {
                         // 404: the stopped timeline already ended the session on the server.
@@ -344,6 +348,7 @@
                     throw error;
                 });
             });
+            return stopPromise;
         }
         function nativeOpen(url, offset, paused, mode) {
             if (selection.kind === "video") {

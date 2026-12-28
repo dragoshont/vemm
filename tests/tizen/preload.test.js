@@ -112,6 +112,27 @@ async function run() {
     await settle();
     assert.strictEqual(preload.take("item:45000"), current, "A start still preparing is handed over; Play waits for it");
 
+    var finishDiscard;
+    var joined = prepared("item:old");
+    joined.discard = function () {
+        joined.discarded += 1;
+        return new Promise(function (resolve) { finishDiscard = resolve; });
+    };
+    preload.arm(function () { return joined; });
+    time.pass(600); await settle();
+    var cancellation = preload.cancel();
+    assert(cancellation && typeof cancellation.then === "function", "Preload cancellation must expose joined cleanup");
+    preload.arm(start);
+    var beforeJoinedStart = starts;
+    time.pass(600); await settle();
+    assert.strictEqual(starts, beforeJoinedStart, "A new preload must not begin while its predecessor is still discarding");
+    assert.strictEqual(joined.discarded, 1);
+    finishDiscard();
+    await cancellation;
+    await settle();
+    assert.strictEqual(starts, beforeJoinedStart + 1);
+    await preload.cancel();
+
     console.log("Tizen background playback start (preload) tests: passed");
 }
 run().catch(function (error) { console.error(error.stack || error); process.exitCode = 1; });

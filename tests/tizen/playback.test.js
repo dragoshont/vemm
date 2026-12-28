@@ -249,6 +249,22 @@ async function run() {
     assert.strictEqual(test.adapter.snapshot().state, "idle");
     await assert.rejects(session.start(), /cannot be started/);
     test = rig();
+    var releaseNativeClose;
+    test.adapter.close = function () {
+        test.calls.push(["close"]);
+        return new Promise(function (resolve) { releaseNativeClose = resolve; });
+    };
+    session = playback.create({ client: test.client, adapter: test.adapter, item: item });
+    await session.start();
+    var joinedStop = session.stop();
+    assert.strictEqual(session.stop(), joinedStop, "Repeated Stop joins native cleanup, not only progress reporting");
+    await Promise.resolve();
+    assert(!test.calls.some(function (call) { return call[0] === "cleanup" || call[0] === "readback"; }),
+        "Server cleanup/readback cannot stand in for unfinished native teardown");
+    releaseNativeClose();
+    await joinedStop;
+    assert(test.calls.some(function (call) { return call[0] === "readback"; }));
+    test = rig();
     var decision;
     test.client.request = function () { return new Promise(function (resolve) { decision = resolve; }); };
     session = playback.create({ client: test.client, adapter: test.adapter, item: item });

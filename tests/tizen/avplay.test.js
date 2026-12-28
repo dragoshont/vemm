@@ -67,16 +67,102 @@ async function run() {
     native.prepareAsync = function (success) { prepare = success; };
     adapter = av.create({ avplay: native });
     var pending = adapter.open("https://synthetic.invalid");
-    adapter.close();
+    var pendingClose = adapter.close();
     await assert.rejects(pending, /cancelled/);
+    assert(!native.calls.includes("close") && !native.calls.includes("stop"),
+        "Logical cancellation must not close an outstanding native prepare");
     prepare();
+    await pendingClose;
     assert(!native.calls.includes("play"), "Stale prepare callback must not start playback");
+
+    for (var settlement of ["success", "failure"]) {
+        native = fake();
+        var prepareNow = native.prepareAsync;
+        var prepares = [];
+        var listeners = [];
+        var listen = native.setListener;
+        native.setListener = function (value) { listeners.push(value); listen(value); };
+        native.prepareAsync = function (success, failure) {
+            prepares.push({ success: function () { prepareNow(success); },
+                failure: function () { failure({ name: "PLAYER_ERROR_CONNECTION_FAILED" }); } });
+        };
+        var firstAdapter = av.create({ avplay: native });
+        var secondAdapter = av.create({ avplay: native });
+        var firstOpen = firstAdapter.open("https://synthetic.invalid/old", 0).catch(function () {});
+        var pausedReplacement = settlement === "failure";
+        var secondOpen = secondAdapter.open("https://synthetic.invalid/new", 0, pausedReplacement);
+        assert.strictEqual(prepares.length, 1, "Two adapters over one AVPlay must share its prepare owner");
+        assert.strictEqual(listeners.length, 1, "A waiting adapter must not steal the current native listener");
+        assert(!native.calls.includes("close") && !native.calls.includes("stop"));
+        prepares[0][settlement]();
+        await tick();
+        assert.strictEqual(prepares.length, 2, "Replacement opens only after actual native prepare settlement and cleanup");
+        assert.strictEqual(native.calls.filter(function (call) { return call === "close"; }).length, 1);
+        listeners[0].onerror("PLAYER_ERROR_CONNECTION_FAILED");
+        prepares[1].success();
+        if (pausedReplacement) { native.send("oncurrentplaytime", 1000); }
+        await secondOpen;
+        await firstOpen;
+        assert.strictEqual(native.calls.filter(function (call) { return call === "play"; }).length, 1);
+        firstAdapter.close();
+        assert.strictEqual(secondAdapter.snapshot().state, pausedReplacement ? "paused" : "playing",
+            "A cross-adapter replacement preserves pause intent, and a retired adapter cannot close it");
+        assert.strictEqual(native.getState(), pausedReplacement ? "PAUSED" : "PLAYING");
+        await secondAdapter.close();
+    }
+
+    native = fake();
+    native.prepareAsync = function () {};
+    firstAdapter = av.create({ avplay: native, closeTimeout: 5 });
+    secondAdapter = av.create({ avplay: native, closeTimeout: 5 });
+    firstOpen = firstAdapter.open("https://synthetic.invalid/lost", 0).catch(function () {});
+    pendingClose = firstAdapter.close();
+    secondOpen = secondAdapter.open("https://synthetic.invalid/new", 0);
+    await assert.rejects(pendingClose, /prepare-close-timeout/);
+    await assert.rejects(secondOpen, /prepare-close-timeout/);
+    await firstOpen;
+    assert.strictEqual(firstAdapter.snapshot().state, "error", "A lost callback retains unsafe native ownership visibly");
+    assert.deepStrictEqual(native.calls, ["open"], "No forced native close or second open is safe after a lost callback");
+
+    native = fake();
+    adapter = av.create({ avplay: native });
+    await adapter.open("https://synthetic.invalid/stopped", 0);
+    native.close = function () { throw new Error("Synthetic close refusal"); };
+    assert.throws(function () { adapter.close(); }, /close/);
+    assert.strictEqual(native.getState(), "IDLE", "Stop may succeed while native destruction is refused");
+    assert.strictEqual(adapter.snapshot().state, "error", "Stopped IDLE must not be reported as destroyed/idle");
+    secondAdapter = av.create({ avplay: native });
+    await assert.rejects(secondAdapter.open("https://synthetic.invalid/blocked", 0), /close/);
+    assert.strictEqual(native.calls.filter(function (call) { return call === "open"; }).length, 1);
+
+    native = fake();
+    prepareNow = native.prepareAsync;
+    native.prepareAsync = function (success) { prepare = function () { prepareNow(success); }; };
+    firstAdapter = av.create({ avplay: native });
+    secondAdapter = av.create({ avplay: native });
+    firstOpen = firstAdapter.open("https://synthetic.invalid/old", 0).catch(function () {});
+    secondOpen = secondAdapter.open("https://synthetic.invalid/cancelled", 0);
+    var cancelledReplacement = assert.rejects(secondOpen, /cancelled/);
+    secondAdapter.close();
+    prepare();
+    await firstOpen;
+    await cancelledReplacement;
+    assert.strictEqual(native.calls.filter(function (call) { return call === "open"; }).length, 1,
+        "Cancelling a queued adapter retires its intention without releasing the other adapter's cleanup");
+    assert.strictEqual(native.getState(), "NONE");
+
+    native = fake();
+    adapter = av.create({ avplay: native });
+    await adapter.open("https://synthetic.invalid/refused", 0);
+    native.close = function () {};
+    assert.throws(function () { adapter.close(); }, /close/, "A close with no NONE readback is a visible cleanup failure");
+    assert.strictEqual(adapter.snapshot().state, "error");
 
     native = fake();
     native.prepareAsync = function () {};
     adapter = av.create({ avplay: native, prepareTimeout: 5 });
     await assert.rejects(adapter.open("https://synthetic.invalid"), /prepare-timeout/);
-    adapter.close();
+    await assert.rejects(adapter.close(), /prepare-close-timeout/);
 
     native = fake();
     adapter = av.create({ avplay: native });

@@ -205,6 +205,28 @@ async function run() {
         click("More");
         click("Stop and return to details"); await settle();
         press(10009); await settle();
+        window.document.querySelector(".media-card").click(); await settle();
+        var immediatePrepare = window.webapis.avplay.prepareAsync;
+        var pendingPrepare;
+        window.webapis.avplay.prepareAsync = function (success) {
+            pendingPrepare = function () { state = "READY"; success(); };
+        };
+        click("Play album"); await settle();
+        click("More"); click("Next track"); await settle();
+        Object.defineProperty(window.document, "hidden", { configurable: true, value: true });
+        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+        Object.defineProperty(window.document, "hidden", { configurable: true, value: false });
+        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+        pendingPrepare(); await settle();
+        assert.strictEqual(state, "NONE", "Background cancellation retires the pending music replacement");
+        assert(window.document.querySelector(".synopsis"));
+        press(10009); await settle();
+        window.document.querySelector(".media-card").click(); await settle();
+        window.webapis.avplay.prepareAsync = immediatePrepare;
+        click("Play album"); await settle();
+        assert.strictEqual(state, "PLAYING", "Cancelled queue continuation must release fresh album Play admission");
+        click("More"); click("Stop and return to details"); await settle();
+        press(10009); await settle();
         press(27); await settle();
         click("Photos"); await settle();
         window.document.querySelector(".media-card").click(); await settle();

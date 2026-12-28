@@ -34,6 +34,7 @@ async function run() {
     var hudTimers = new Map();
     var scrubTimers = new Map();
     var preloadTimers = new Map();
+    var prepareTimers = new Map();
     var seekTargets = [];
     var hudTimerId = 100000;
     var realSetTimeout = window.setTimeout.bind(window);
@@ -42,11 +43,13 @@ async function run() {
         if (delay === 400) { scrubTimers.set(++hudTimerId, callback); return hudTimerId; }
         if (delay === 600) { preloadTimers.set(++hudTimerId, callback); return hudTimerId; }
         if (delay === 5000) { hudTimers.set(++hudTimerId, callback); return hudTimerId; }
+        if (delay === 25000) { prepareTimers.set(++hudTimerId, callback); return hudTimerId; }
         return realSetTimeout(callback, delay);
     };
     window.clearTimeout = function (id) {
         if (scrubTimers.has(id)) { scrubTimers.delete(id); return; }
         if (preloadTimers.has(id)) { preloadTimers.delete(id); return; }
+        if (prepareTimers.has(id)) { prepareTimers.delete(id); return; }
         if (hudTimers.has(id)) { hudTimers.delete(id); } else { realClearTimeout(id); }
     };
     // The seek is sent 0.4 s after the last press; this lets that time pass.
@@ -1302,6 +1305,87 @@ async function run() {
         assert.strictEqual(nativeCalls.filter(function (call) { return call === "open"; }).length, opens,
             "Foregrounding must never start playback automatically");
         assert(window.document.querySelector(".synopsis"), "Foreground recovery must restore fresh details");
+        var immediatePrepare = window.webapis.avplay.prepareAsync;
+        function nativeLifecycle(from) {
+            return nativeCalls.slice(from).filter(function (call) { return ["open", "stop", "close", "play"].includes(call); });
+        }
+        for (var cancellation of ["hidden", "return", "pagehide", "stop", "back", "foreground", "timeout"]) {
+            for (var settlement of ["success", "failure"]) {
+                var prepares = [];
+                var callsBeforeReplacement = nativeCalls.length;
+                window.webapis.avplay.prepareAsync = function (success, failure) {
+                    prepares.push({
+                        success: function () { state = "READY"; success(); },
+                        failure: function () { state = "IDLE"; failure("PLAYER_ERROR_CONNECTION_FAILED"); }
+                    });
+                };
+                position = 0;
+                clickPlay(); await settle();
+                assert.strictEqual(prepares.length, 1);
+                var retiredListener = listener;
+                click("Subtitles"); click("Subtitles off"); await settle();
+                assert.deepStrictEqual(nativeLifecycle(callsBeforeReplacement), ["open"],
+                    "The app's replacement must retain native prepare ownership, not only cancel its promise");
+                if (["hidden", "return", "timeout"].includes(cancellation)) {
+                    Object.defineProperty(window.document, "hidden", { configurable: true, value: true });
+                    window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    if (cancellation !== "hidden") {
+                        Object.defineProperty(window.document, "hidden", { configurable: true, value: false });
+                        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    }
+                } else if (cancellation === "pagehide") {
+                    window.dispatchEvent(new window.Event("pagehide"));
+                    window.dispatchEvent(new window.Event("pagehide")); await settle();
+                } else if (cancellation === "stop") {
+                    remote("keydown", 413); await settle();
+                } else if (cancellation === "back") {
+                    remote("keydown", 27); await settle();
+                }
+                retiredListener.onerror("PLAYER_ERROR_CONNECTION_FAILED"); await settle();
+                assert(!window.document.getElementById("playback-error"), "A retired native error cannot own the replacement UI");
+                assert.deepStrictEqual(nativeLifecycle(callsBeforeReplacement), ["open"]);
+                assert.strictEqual(prepareTimers.size, 1, "Joined cleanup owns exactly one bounded native guard");
+                if (cancellation === "timeout") {
+                    var prepareGuard = Array.from(prepareTimers.values())[0];
+                    prepareTimers.clear(); prepareGuard(); await settle();
+                    var cleanupError = window.document.getElementById("playback-error");
+                    assert(cleanupError && cleanupError.textContent.includes("prepare-close-timeout"));
+                    click("Retry playback"); await settle();
+                    assert.deepStrictEqual(nativeLifecycle(callsBeforeReplacement), ["open"],
+                        "A lost callback must not permit Retry to open over unsafe native ownership");
+                    assert(window.document.getElementById("playback-error"));
+                }
+                prepares[0][settlement](); await settle();
+                if (cancellation === "foreground") {
+                    assert.strictEqual(prepares.length, 2, "A still-current explicit foreground replacement must proceed");
+                    assert.strictEqual(nativeLifecycle(callsBeforeReplacement).filter(function (call) { return call === "close"; }).length, 1);
+                    prepares[1].success(); await settle();
+                    assert.strictEqual(state, "PLAYING");
+                    retiredListener.onerror("PLAYER_ERROR_CONNECTION_FAILED"); await settle();
+                    assert(!window.document.getElementById("playback-error"));
+                    remote("keydown", 413); await settle();
+                } else {
+                    assert.strictEqual(prepares.length, 1, cancellation + " must cancel the queued replacement after " + settlement);
+                    assert.strictEqual(state, "NONE", "Actual late settlement completes the retained native cleanup");
+                    assert.strictEqual(nativeLifecycle(callsBeforeReplacement).filter(function (call) { return call === "play"; }).length, 0);
+                    if (cancellation === "timeout") {
+                        assert(window.document.getElementById("playback-error"), "Late cleanup cannot erase a reported failure");
+                        click("Stop playback"); await settle();
+                    } else if (cancellation === "pagehide") {
+                        Object.defineProperty(window.document, "hidden", { configurable: true, value: true });
+                        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    }
+                    if (window.document.hidden) {
+                        Object.defineProperty(window.document, "hidden", { configurable: true, value: false });
+                        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    }
+                    assert.strictEqual(nativeLifecycle(callsBeforeReplacement).filter(function (call) { return call === "open"; }).length, 1);
+                    assert(window.document.querySelector(".synopsis"), "Cancellation restores details without reviving playback");
+                }
+                assert.strictEqual(prepareTimers.size, 0);
+                window.webapis.avplay.prepareAsync = immediatePrepare;
+            }
+        }
         window.localStorage.removeItem("vemm-tizen-dev-mode");
         window.localStorage.removeItem("vemm-tizen-error-log");
         assert.strictEqual(window.localStorage.length, 4,
@@ -1356,6 +1440,41 @@ async function run() {
         assert.strictEqual(preloadTimers.size, 1, "The newly focused Play from beginning arms its own");
         window.document.querySelector('[aria-label="More"]').focus();
         assert.strictEqual(preloadTimers.size, 0, "and leaving it before 0.6 s cancels it");
+        for (var cancelPreloadReplacement of [false, true]) {
+            var heldPrepares = [];
+            var beforeHeld = { opens: natives("open"), plays: natives("play"), writes: count(/^\/:\/timeline|playQueues|scrobble/) };
+            window.webapis.avplay.prepareAsync = function (success) {
+                heldPrepares.push(function () { state = "READY"; success(); });
+            };
+            resumeButton = Array.from(window.document.querySelectorAll("button")).find(function (node) { return node.textContent === "Resume"; });
+            resumeButton.focus(); preloadNow(); await settle();
+            assert.strictEqual(heldPrepares.length, 1, "The focused preload owns an outstanding native prepare");
+            var heldListener = listener;
+            clickPlay(); await settle();
+            assert.strictEqual(natives("open"), beforeHeld.opens + 1, "A different explicit Play must join preloader discard");
+            assert.strictEqual(listener, heldListener, "The new pipeline cannot steal the preloader's native listener");
+            if (cancelPreloadReplacement) {
+                Object.defineProperty(window.document, "hidden", { configurable: true, value: true });
+                window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                Object.defineProperty(window.document, "hidden", { configurable: true, value: false });
+                window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+            }
+            heldPrepares[0](); await settle();
+            if (cancelPreloadReplacement) {
+                assert.strictEqual(heldPrepares.length, 1, "Hidden/return cancels the Play queued behind preloader discard");
+                assert.strictEqual(natives("play"), beforeHeld.plays);
+                assert.strictEqual(count(/^\/:\/timeline|playQueues|scrobble/), beforeHeld.writes,
+                    "Neither abandoned preload nor cancelled Play may write progress or create a queue");
+            } else {
+                assert.strictEqual(heldPrepares.length, 2, "A current explicit Play starts after the preload is actually closed");
+                heldPrepares[1](); await settle();
+                assert.strictEqual(state, "PLAYING");
+                assert.strictEqual(natives("play"), beforeHeld.plays + 1);
+                remote("keydown", 413); await settle();
+            }
+            assert.strictEqual(state, "NONE");
+            window.webapis.avplay.prepareAsync = immediatePrepare;
+        }
         movie.type = "show";
         movie.OnDeck = { Metadata: onDeck };
         window.document.dispatchEvent(new window.KeyboardEvent("keydown", { keyCode: 10009, bubbles: true })); await settle();
