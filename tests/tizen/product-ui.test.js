@@ -28,6 +28,7 @@ async function run() {
     var listener;
     var hudTimers = new Map();
     var scrubTimers = new Map();
+    var prepareTimers = new Map();
     var seekTargets = [];
     var hudTimerId = 100000;
     var realSetTimeout = window.setTimeout.bind(window);
@@ -35,10 +36,12 @@ async function run() {
     window.setTimeout = function (callback, delay) {
         if (delay === 300) { scrubTimers.set(++hudTimerId, callback); return hudTimerId; }
         if (delay === 5000) { hudTimers.set(++hudTimerId, callback); return hudTimerId; }
+        if (delay === 25000) { prepareTimers.set(++hudTimerId, callback); return hudTimerId; }
         return realSetTimeout(callback, delay);
     };
     window.clearTimeout = function (id) {
         if (scrubTimers.has(id)) { scrubTimers.delete(id); return; }
+        if (prepareTimers.has(id)) { prepareTimers.delete(id); return; }
         if (hudTimers.has(id)) { hudTimers.delete(id); } else { realClearTimeout(id); }
     };
     function hideHud() {
@@ -60,8 +63,11 @@ async function run() {
         play: function () { nativeCalls.push("play"); state = "PLAYING"; },
         pause: function () { nativeCalls.push("pause"); state = "PAUSED"; },
         seekTo: function (time, success) { seekTargets.push(time); position = time; success(); },
-        getTotalTrackInfo: function () { return [{ type: "AUDIO", index: 0 }]; },
-        setSelectTrack: function () {}, setSilentSubtitle: function () {}
+        getTotalTrackInfo: function () {
+            return [{ type: "AUDIO", index: 0 }, { type: "TEXT", index: 4 }, { type: "TEXT", index: 7 }];
+        },
+        setSelectTrack: function (type, index) { nativeCalls.push(type + ":" + index); },
+        setSilentSubtitle: function (silent) { nativeCalls.push(silent ? "subtitle-hidden" : "subtitle-shown"); }
     } };
     window.fetch = function (target, options) {
         var url = new URL(target);
@@ -97,8 +103,8 @@ async function run() {
         else if (url.pathname === "/library/parts/20") {
             assert.strictEqual(options.method, "PUT");
             assert.strictEqual(url.searchParams.get("allParts"), "1");
-            assert.strictEqual(url.searchParams.get("subtitleStreamID"), "42",
-                "Only the user's explicit text-overlay pick is recorded");
+            assert(["42", "0"].includes(url.searchParams.get("subtitleStreamID")),
+                "Only an explicit text-overlay or Off pick is recorded");
             assert(!url.searchParams.has("audioStreamID"), "Preserve default audio when no audio switch is requested");
             container = {};
         }
@@ -550,6 +556,10 @@ async function run() {
         await settle();
         assert.strictEqual(state, "PLAYING");
         assert.strictEqual(window.document.body.className, "playing");
+        listener.onsubtitlechange(3000, "Unselected embedded cue");
+        assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "",
+            "AVPlay auto-selected embedded cues must not render without a subtitle selection");
+        assert(nativeCalls.includes("subtitle-hidden"), "Startup must explicitly silence automatic native subtitles");
         assert.strictEqual(window.document.querySelector(".playback-controls").querySelectorAll("button").length, 6,
             "Playback exposes the transport, direct track controls and More on the main overlay");
         var scrubSurface = window.document.querySelector(".playback-progress");
@@ -725,6 +735,16 @@ async function run() {
         assert.strictEqual(hudTimers.size, 0, "Remote activity during buffering must not arm hiding");
         listener.onbufferingcomplete();
         assert.strictEqual(hudTimers.size, 1, "Buffering completion must restart hiding");
+        hideHud();
+        listener.oncurrentplaytime(12000);
+        listener.onbufferingcomplete();
+        assert.strictEqual(window.document.querySelector(".player-hud").hidden, true,
+            "Automatic clock ticks and duplicate buffering completion must not reveal a hidden HUD");
+        assert.strictEqual(hudTimers.size, 0, "A duplicate completion must not restart the hide timer");
+        listener.onbufferingstart();
+        assert.strictEqual(window.document.querySelector(".player-hud").hidden, false);
+        listener.onbufferingcomplete();
+        assert.strictEqual(hudTimers.size, 1, "A new buffer fill must still restart HUD hiding");
         click("Pause / Play");
         await settle();
         assert.strictEqual(state, "PAUSED");
@@ -774,6 +794,49 @@ async function run() {
         listener.oncurrentplaytime(1000);
         assert.strictEqual(subtitleOverlay.textContent, "Synthetic caption",
             "The owned external text renderer applies the selected cue at the playback position");
+        listener.onsubtitlechange(3000, "Wrong native cue");
+        assert.strictEqual(subtitleOverlay.textContent, "Synthetic caption",
+            "Native cues must not replace the exact PMS text-overlay stream");
+        click("Subtitles");
+        click("Device tracks");
+        click("Samsung TEXT track 7");
+        listener.onsubtitlechange(3000, "Explicit native override");
+        assert.strictEqual(subtitleOverlay.textContent, "Explicit native override",
+            "An explicit native track must retire the app text overlay");
+        listener.oncurrentplaytime(1000);
+        assert.strictEqual(subtitleOverlay.textContent, "Explicit native override",
+            "The retired app overlay must not redraw over native selection");
+        assert(!Array.from(window.document.querySelectorAll("#player-menu button")).some(function (node) {
+            return node.textContent === "Subtitle timing";
+        }), "Native selection must retire the app-overlay timing controls");
+        var oldListener = listener;
+        listener.oncurrentplaytime(20000);
+        click("Subtitles");
+        click("Subtitles off");
+        await settle();
+        var offSubtitle = window.document.getElementById("subtitle-text");
+        oldListener.onsubtitlechange(3000, "Retired subtitle");
+        listener.onsubtitlechange(3000, "Automatically selected again");
+        assert.strictEqual(offSubtitle.textContent, "", "Off must ignore both retired and new embedded cues");
+        assert.strictEqual(nativeCalls[nativeCalls.length - 1], "subtitle-hidden",
+            "Every replacement must reapply native subtitle Off");
+        click("Subtitles");
+        click("Device tracks");
+        click("Samsung TEXT track 7");
+        listener.onsubtitlechange(3000, "Explicit native cue");
+        assert.strictEqual(offSubtitle.textContent, "Explicit native cue",
+            "An explicit native track remains usable even when PMS has no selected subtitle");
+        assert(nativeCalls.includes("TEXT:7"), "Device selection must use the real TEXT index, not the PMS stream id");
+        var offChoice = Array.from(window.document.querySelectorAll("#player-menu button")).find(function (node) {
+            return node.textContent === "Subtitles off";
+        });
+        assert.strictEqual(offChoice.getAttribute("aria-pressed"), "false",
+            "PMS Off must not be presented as active while an explicit native track is enabled");
+        click("Subtitles off");
+        await settle();
+        listener.onsubtitlechange(3000, "Cue after native Off");
+        assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "",
+            "Off must also retire an explicitly selected native track");
         click("More");
         click("Stop and return to details");
         await settle();
@@ -794,6 +857,96 @@ async function run() {
         assert.strictEqual(nativeCalls.filter(function (call) { return call === "open"; }).length, opens,
             "Foregrounding must never start playback automatically");
         assert(window.document.querySelector(".synopsis"), "Foreground recovery must restore fresh details");
+        var immediatePrepare = window.webapis.avplay.prepareAsync;
+        for (var cancellation of ["hidden", "return", "pagehide", "stop", "foreground", "timeout"]) {
+            for (var settlement of ["success", "failure"]) {
+                var prepares = [];
+                var callsBeforeReplacement = nativeCalls.length;
+                window.webapis.avplay.prepareAsync = function (success, failure) {
+                    prepares.push({
+                        success: function () { state = "READY"; success(); },
+                        failure: function () { state = "IDLE"; failure("PLAYER_ERROR_CONNECTION_FAILED"); }
+                    });
+                };
+                position = 0;
+                clickPlay(); await settle();
+                assert.strictEqual(prepares.length, 1, "The original native prepare must still be outstanding");
+                var retiredListener = listener;
+                click("Subtitles"); click("Subtitles off"); await settle();
+                assert.deepStrictEqual(nativeCalls.slice(callsBeforeReplacement), ["open"],
+                    "A subtitle replacement must not stop, close or reopen during native prepare");
+                if (["hidden", "return", "timeout"].includes(cancellation)) {
+                    Object.defineProperty(window.document, "hidden", { configurable: true, value: true });
+                    window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    if (cancellation !== "hidden") {
+                        Object.defineProperty(window.document, "hidden", { configurable: true, value: false });
+                        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    }
+                } else if (cancellation === "pagehide") {
+                    window.dispatchEvent(new window.Event("pagehide"));
+                    window.dispatchEvent(new window.Event("pagehide")); await settle();
+                } else if (cancellation === "stop") {
+                    click("More"); click("Stop and return to details"); await settle();
+                }
+                retiredListener.onerror("PLAYER_ERROR_CONNECTION_FAILED"); await settle();
+                assert(!window.document.getElementById("playback-error"),
+                    "A retired native error must not take ownership of the waiting replacement");
+                assert.deepStrictEqual(nativeCalls.slice(callsBeforeReplacement), ["open"],
+                    "Cancellation must join the outstanding cleanup without parallel native operations");
+                assert.strictEqual(prepareTimers.size, 1, "Joined cleanup retains one native prepare guard");
+                if (cancellation === "timeout") {
+                    var prepareGuard = Array.from(prepareTimers.values())[0];
+                    prepareTimers.clear(); prepareGuard(); await settle();
+                    var cleanupError = window.document.getElementById("playback-error");
+                    assert(cleanupError && cleanupError.textContent.includes("prepare-close-timeout"),
+                        "A lost native callback must retain a visible cleanup failure");
+                    assert(window.document.getElementById("status").classList.contains("status-error"));
+                    click("Retry playback"); await settle();
+                    assert.deepStrictEqual(nativeCalls.slice(callsBeforeReplacement), ["open"],
+                        "Retry cannot discard the native owner or open over a lost prepare callback");
+                    assert(window.document.getElementById("playback-error"),
+                        "Retry while native cleanup is unresolved must preserve the actual error");
+                }
+                prepares[0][settlement](); await settle();
+                if (cancellation === "foreground") {
+                    assert.strictEqual(prepares.length, 2,
+                        "An explicitly requested foreground subtitle replacement needs no extra Play");
+                    assert.deepStrictEqual(nativeCalls.slice(callsBeforeReplacement), ["open", "stop", "close", "open"],
+                        "Normal replacement opens only after native cleanup completes");
+                    prepares[1].success(); await settle();
+                    assert.strictEqual(state, "PLAYING", "The current foreground replacement still plays");
+                    retiredListener.onerror("PLAYER_ERROR_CONNECTION_FAILED"); await settle();
+                    assert(!window.document.getElementById("playback-error"),
+                        "An old native error must not replace the new session's UI");
+                    click("More"); click("Stop and return to details"); await settle();
+                } else {
+                    assert.strictEqual(prepares.length, 1,
+                        cancellation + " must retire the replacement across native prepare " + settlement);
+                    assert.deepStrictEqual(nativeCalls.slice(callsBeforeReplacement), ["open", "stop", "close"],
+                        "A cancelled replacement must neither reopen nor play after native settlement");
+                    assert.strictEqual(state, "NONE", "Late native settlement must complete the retained cleanup");
+                    if (cancellation === "timeout") {
+                        assert(window.document.getElementById("playback-error"),
+                            "Late native settlement must not hide a reported cleanup failure");
+                        click("Stop playback"); await settle();
+                    } else if (cancellation === "pagehide") {
+                        Object.defineProperty(window.document, "hidden", { configurable: true, value: true });
+                        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    }
+                    if (window.document.hidden) {
+                        Object.defineProperty(window.document, "hidden", { configurable: true, value: false });
+                        window.document.dispatchEvent(new window.Event("visibilitychange")); await settle();
+                    }
+                    assert.strictEqual(nativeCalls.slice(callsBeforeReplacement).filter(function (call) {
+                        return call === "open";
+                    }).length, 1, "Foreground return must not revive a cancelled playback intention");
+                    assert(window.document.querySelector(".synopsis"), "Cancellation restores details, not playback");
+                }
+                assert.strictEqual(prepareTimers.size, 0, "Native settlement must release its prepare guard");
+                window.webapis.avplay.prepareAsync = immediatePrepare;
+            }
+        }
+        console.log("Tizen host DOM pending-prepare replacements: 12 cancellation/settlement journeys passed");
         assert.strictEqual(window.localStorage.length, 3,
             "Only the device identifier, explicitly saved preferences and recent searches are stored");
         assert(window.localStorage.getItem("vemm-tizen-recent-searches"));

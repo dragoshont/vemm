@@ -39,6 +39,31 @@ async function run() {
         assert(!leaks(failure.message) && !leaks(failure.code), mode + ": the rejection must not carry the token: " + failure.message);
         assert(!leaks(events), mode + ": no emitted event may carry the token");
     }
+    var native = nativeThat();
+    native.prepareAsync = function (success, failure) {
+        var cause = new Error("Private native diagnostics: " + URL);
+        cause.name = "NotSupportedError";
+        failure(cause);
+    };
+    var player = av.create({ avplay: native });
+    await assert.rejects(player.open(URL, 0), function (failure) {
+        assert.strictEqual(failure.nativeCode, "NotSupportedError",
+            "A safe native failure code must survive preparation without exposing its raw exception");
+        assert(!leaks(failure));
+        return true;
+    });
+    player.close();
+    native = nativeThat();
+    native.prepareAsync = function (success, failure) {
+        failure("PLAYER_ERROR_CONNECTION_FAILED " + URL);
+    };
+    player = av.create({ avplay: native });
+    await assert.rejects(player.open(URL, 0), function (failure) {
+        assert.strictEqual(failure.nativeCode, undefined, "Code-shaped text containing a URL is not an allowed native code");
+        assert(!leaks(failure));
+        return true;
+    });
+    player.close();
     console.log("Tizen stream-URL token exposure guard: passed");
 }
 run().catch(function (error) { console.error(error); process.exitCode = 1; });

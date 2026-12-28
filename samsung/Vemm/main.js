@@ -44,6 +44,7 @@
     var scrubReturnFocus = null;
     var nextTimer = null;
     var playerClosing = false;
+    var playerStop = null;
     var lastAction = 0;
     var scrubTarget = null;
     var scrubRepeats = 0;
@@ -2601,6 +2602,9 @@
         panel.setAttribute("role", "alertdialog");
         panel.appendChild(element("h2", "", translate("Playback problem")));
         panel.appendChild(element("p", "help-text", message));
+        var nativeCode = window.VemmAvplay && window.VemmAvplay.nativeErrorCode &&
+            window.VemmAvplay.nativeErrorCode(error && error.nativeCode);
+        if (nativeCode) { panel.appendChild(element("p", "help-text", nativeCode)); }
         button(panel, "Retry playback", function () {
             recoverPlayer(false);
         });
@@ -3171,7 +3175,7 @@
                             }
                         }
                     } else if (event.type === "subtitle") {
-                        if (externalCues) { return; }
+                        if (externalCues || !player.subtitlesEnabled()) { return; }
                         var text = document.getElementById("subtitle-text");
                         if (text) {
                             text.textContent = window.VemmSubtitles.clean(event.detail.text);
@@ -3190,7 +3194,7 @@
                         setStatus("Couldn't return to where you left off. Playing from the start.");
                         showHud();
                     } else if (event.type === "error") {
-                        showPlayerError({ message: event.detail });
+                        showPlayerError({ message: event.detail, nativeCode: event.nativeCode });
                     } else if (event.type === "ended") {
                         finishEpisode();
                     }
@@ -3222,7 +3226,7 @@
                     showHud();
                 }
             }).catch(function (error) {
-                if (player === ownPlayer) { showPlayerError(error); }
+                if (player === ownPlayer && !playerClosing) { showPlayerError(error); }
             });
         } catch (error) {
             document.body.className = "";
@@ -3296,7 +3300,16 @@
     }
 
     function stopPlayer(after) {
-        if (!player || playerClosing) { return Promise.resolve(); }
+        var continuation = typeof after === "function" ? after : null;
+        if (playerStop) {
+            // Retire the queued intent without releasing its native cleanup owner.
+            playerStop.after = continuation;
+            musicLoading = false;
+            return playerStop.promise;
+        }
+        if (!player) { return Promise.resolve(); }
+        var stopping = { after: continuation, generation: viewGeneration, promise: null };
+        playerStop = stopping;
         playerClosing = true;
         cancelScrub();
         subtitleSearchGeneration += 1;
@@ -3317,19 +3330,28 @@
         var item = playerItem;
         var client = playerClient;
         var safeToLeave = true;
-        return closing.stop().then(function (metadata) { item = metadata || item; }, function (error) {
-            showPlayerError(error);
+        var closeFailure = null;
+        stopping.promise = closing.stop().then(function (metadata) { item = metadata || item; }, function (error) {
+            closeFailure = error;
             safeToLeave = closing.snapshot().state === "idle";
+            if (!safeToLeave && player === closing && stopping.generation === viewGeneration) { showPlayerError(error); }
         }).then(function () {
+            if (playerStop !== stopping || player !== closing) { return; }
+            playerStop = null;
+            var current = stopping.generation === viewGeneration;
+            var next = current ? stopping.after : null;
+            stopping.after = null;
             if (!safeToLeave) { playerClosing = false; showHud(); return; }
             player = null;
             showHud();
             playerClosing = false;
             document.body.className = "";
-            if (typeof after === "function") { after(); }
-            else { renderDetail(item, client); }
-            if (typeof after !== "function") { musicQueue = null; }
+            if (next) { next(); }
+            else if (current) { renderDetail(item, client); }
+            if (!next) { musicQueue = null; musicLoading = false; }
+            if (closeFailure && current) { setStatus(errorText(closeFailure), true); }
         });
+        return stopping.promise;
     }
 
     function openMarkers() {
@@ -3529,7 +3551,7 @@
                 });
                 choice.setAttribute("aria-pressed", String(type === "audio" ?
                     String(current.audioId) === String(stream.id) :
-                    !externalCues && String(current.subtitleId) === String(stream.id)));
+                    !externalCues && !player.subtitlesEnabled() && String(current.subtitleId) === String(stream.id)));
                 if (type === "subtitle" && ["srt", "subrip", "webvtt"].indexOf(stream.codec) !== -1) {
                     button(menu, translate("Text overlay / {track}", { track: label }), function () {
                         useTextOverlay(stream, current.audioId);
@@ -3566,7 +3588,7 @@
             cycleAppearance("Text background", "subtitleBackground", ["off", "on"], backgroundName);
         }
         button(menu, "Subtitles off", function () { reload(current.audioId, 0); })
-            .setAttribute("aria-pressed", String(!current.subtitleId && !externalCues));
+            .setAttribute("aria-pressed", String(!current.subtitleId && !externalCues && !player.subtitlesEnabled()));
         var other = languageNames.filter(function (name) { return name !== preferred; });
         if (!language && preferred && other.length) {
             button(menu, "Other languages", function () { openTracks(type, "__other_languages"); }, false, "language");
@@ -3582,7 +3604,17 @@
                 button(nativeTracks, translate("Samsung {type} track {number}", { type: translate(track.type), number: track.index }), function () {
                     try {
                         player.selectTrack(track.type, track.index);
-                        if (track.type === "TEXT") { player.subtitles(true); }
+                        if (track.type === "TEXT") {
+                            player.subtitles(true);
+                            externalCues = null;
+                            playerSettings.overlaySubtitle = false;
+                            playerSettings.subtitleSidecar = false;
+                            if (subtitleTimer !== null) { clearTimeout(subtitleTimer); subtitleTimer = null; }
+                            var text = document.getElementById("subtitle-text");
+                            if (text) { text.textContent = ""; }
+                            closeSubtitleTiming();
+                            openTracks(type, language);
+                        }
                         setStatus("Samsung track selected. Verify the output on this model.");
                     } catch (error) { showPlayerError(error); }
                 });

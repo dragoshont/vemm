@@ -226,6 +226,8 @@
         var stopping = false;
         var closed = false;
         var allocated = false;
+        var nativeSubtitlesEnabled = false;
+        var stopPromise = null;
         var reportChain = Promise.resolve();
         var reporting = false;
         var pendingReport = null;
@@ -258,30 +260,44 @@
         }
 
         function stop() {
-            if (closed || stopping) { return reportChain; }
+            if (closed || stopping) { return stopPromise || reportChain; }
             stopping = true;
+            nativeSubtitlesEnabled = false;
             if (interval !== null) { clearInterval(interval); interval = null; }
             var stopped = report("stopped");
+            var closing;
+            var closeFailure = null;
             try {
-                adapter.close();
-                closed = true;
+                closing = adapter.close();
             } catch (error) {
-                stopping = false;
-                return Promise.reject(error);
+                closing = Promise.reject(error);
             }
-            return stopped.then(function () {
+            function nativeClosed(failure) {
+                if (failure && adapter.snapshot().state !== "idle") { stopping = false; throw failure; }
+                closed = true;
+                closeFailure = failure || null;
+            }
+            stopPromise = Promise.resolve(closing).then(function () { nativeClosed(); }, nativeClosed).then(function () {
+                return stopped;
+            }).then(function () {
                 if (!selection.direct && allocated) {
                     return client.stopTranscode(selection.session, selection.kind).catch(function () {
                         emit({ type: "cleanup-error", message: "Plex did not confirm transcode cleanup." });
                     });
                 }
-            }).then(function () { return client.getMetadata(item.ratingKey); }).then(function (metadata) {
-                emit({ type: "progress-readback", item: metadata });
+            }).then(function () {
+                return client.getMetadata(item.ratingKey).then(function (metadata) {
+                    emit({ type: "progress-readback", item: metadata });
+                    return metadata;
+                }, function (error) {
+                    emit({ type: "progress-error", message: "Could not reconcile playback state with Plex. Retry when the server is reachable." });
+                    throw error;
+                });
+            }).then(function (metadata) {
+                if (closeFailure) { throw closeFailure; }
                 return metadata;
-            }).catch(function (error) {
-                emit({ type: "progress-error", message: "Could not reconcile playback state with Plex. Retry when the server is reachable." });
-                throw error;
             });
+            return stopPromise;
         }
         function negotiate() {
             if (closed || stopping) { throw new Error("Playback was cancelled."); }
@@ -345,6 +361,9 @@
                     return client.selectStreams(selection.part.id, selection.tracks.audioId, selection.tracks.subtitleId);
                 }).then(negotiate).then(function () {
                     if (closed || stopping) { throw new Error("Playback was cancelled."); }
+                    // PMS selection does not disable AVPlay's automatically selected embedded track.
+                    // Normal subtitles are burned or app-rendered; Device tracks explicitly opts in.
+                    if (selection.kind === "video") { adapter.subtitles(false); }
                     started = true;
                     starting = false;
                     emit({ type: "source", mode: streamMode(selection.direct, streamMedia), session: selection.session });
@@ -387,7 +406,11 @@
             },
             tracks: function () { return adapter.tracks(); },
             selectTrack: function (type, index) { adapter.selectTrack(type, index); },
-            subtitles: function (enabled) { adapter.subtitles(enabled); },
+            subtitles: function (enabled) {
+                adapter.subtitles(enabled);
+                nativeSubtitlesEnabled = !!enabled;
+            },
+            subtitlesEnabled: function () { return nativeSubtitlesEnabled; },
             position: function () { return lastPosition; }
         };
     }

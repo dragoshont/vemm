@@ -24,6 +24,7 @@ async function run() {
         },
         adapter: {
             open: function () { return Promise.resolve(); }, close: function () { state = "idle"; },
+            subtitles: function () {},
             snapshot: function () { return { state: state, position: position }; }
         }
     });

@@ -39,6 +39,11 @@ async function run() {
             if (phase === "seeking") { seekFailure = player.seek(70000).catch(function () {}); }
             if (phase === "completing") { native.listeners[0].onstreamcompleted(); }
             var replacement = player.open("https://synthetic.invalid/" + change, 0, phase === "paused");
+            if (phase === "preparing") {
+                assert.strictEqual(native.prepares.length, 1, "Replacement must wait for the retired native prepare");
+                native.prepares[0].ok();
+                for (var tick = 0; tick < 8; tick += 1) { await Promise.resolve(); }
+            }
             native.prepares[1].ok(); await replacement;
             var snapshot = player.snapshot(), count = events.length;
             native.prepares[0].ok(); native.prepares[0].fail();
