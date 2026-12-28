@@ -16,7 +16,10 @@ Layouts are TV-local, bounded and keyed by verified server/profile identities,
 not credentials, origins or media. Unidentified direct-server sessions cannot
 save a layout. Failed saves retain their draft and Retry repeats the save;
 load corruption/refusal is explicit, with retry and a separately labelled
-Reset all Home layouts recovery. See [the architecture contract](vemm/03-architecture.md#optional-home-layouts)
+Reset all Home layouts recovery. Partial/empty shelf responses do not erase
+absent shelves' saved order/hidden choices. Present draft choices take priority
+within the 100-ID bound, and Reset this Home clears the full scope.
+See [the architecture contract](vemm/03-architecture.md#optional-home-layouts)
 for identity, retention and reset rules.
 Watched/unwatched confirmations now compare read-back metadata with the selected
 movie/episode or show/season scope. An accepted request whose read-back has not

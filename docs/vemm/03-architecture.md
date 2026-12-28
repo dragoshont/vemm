@@ -152,8 +152,12 @@ extra-field, duplicate-scope and oversized (over 1 Mi UTF-16 code units) records
 
 A shelf identity combines its numeric library section, when supplied, with its
 validated server hub identifier. Saved surviving shelves keep their order;
-new shelves follow in server order; missing shelves are ignored and dropped on
-the next save. Missing/unsafe/duplicate identifiers are not replaced with
+new shelves follow in server order; missing shelves are ignored for rendering
+but retain their saved order slots and hidden choices across unrelated saves.
+The current draft owns every present shelf's order and visibility. Present
+choices take priority within the 100-ID bound; remaining space retains absent
+IDs in their previous order. Reset this Home also clears absent choices.
+Missing/unsafe/duplicate identifiers are not replaced with
 translated labels or array positions: those shelves remain visible and are
 not editable. Shelves beyond the 100-choice customization bound stay visible.
 An intentionally all-hidden Home still exposes Account and recovery copy.
