@@ -559,14 +559,18 @@
     // first second of ramp-up. Progress events carry the byte count; the URL is never put in an error.
     // options.onProgress(mbps, bytes, seconds) reports the reading so far; the promise's cancel() stops it.
     function measureSpeed(options) {
+        options = options || {};
         var now = options.now || Date.now;
         var wait = options.setTimeout || setTimeout;
         var stopWaiting = options.clearTimeout || clearTimeout;
+        var fetchRequest = options.fetch || (typeof fetch === "function" ? fetch : null);
         // 32 MB caps memory on the TV; a link fast enough to hit it early is far above every capped rung.
         var maxBytes = 33554432;
+        var durationMs = Math.min(8000, Math.max(1, Number(options.durationMs) || 8000));
         var cancel;
         var measuring = new Promise(function (resolve, reject) {
-            var request = options.createRequest ? options.createRequest() : new XMLHttpRequest();
+            var controller = typeof AbortController === "function" ? new AbortController() : null;
+            var reader = null;
             var started = now();
             var baseTime = started;
             var baseBytes = 0;
@@ -577,8 +581,9 @@
             function finish(error) {
                 if (finished) { return; }
                 finished = true;
-                stopWaiting(timer);
-                request.abort();
+                if (timer !== undefined) { stopWaiting(timer); }
+                try { if (controller) { controller.abort(); } }
+                catch (failure) { reject(speedError("cancel-failed", "The speed-test download could not be stopped.")); return; }
                 var seconds = (now() - baseTime) / 1000;
                 if (error) { reject(error); }
                 else if (loaded <= baseBytes || seconds <= 0) { reject(speedError("no-data", "The server sent no data.")); }
@@ -586,31 +591,57 @@
             }
             function failed() { finish(speedError("network", "The connection to the server failed.")); }
             cancel = function () { finish(speedError("cancelled", "The speed test was cancelled.")); };
-            request.open("GET", options.url);
-            request.responseType = "arraybuffer";
-            request.setRequestHeader("Range", "bytes=0-" + (maxBytes - 1));
-            request.onreadystatechange = function () {
-                if (request.readyState === 2 && request.status !== 200 && request.status !== 206) {
-                    finish(speedError("http", "The server refused the download (HTTP " + request.status + ").", request.status));
+            if (!fetchRequest || !controller) {
+                finish(speedError("unsupported", "Bounded speed measurement is unavailable in this TV runtime."));
+                return;
+            }
+            timer = wait(function () { finish(); }, durationMs);
+            Promise.resolve().then(function () {
+                if (finished) { return null; }
+                // Match Plex's authenticated transport: never follow redirects or send browser credentials.
+                return fetchRequest(options.url, { method: "GET", credentials: "omit", redirect: "error",
+                    headers: { Range: "bytes=0-" + (maxBytes - 1) }, signal: controller.signal });
+            }).then(function (response) {
+                if (finished) { return; }
+                if (!response || response.redirected || !response.url || response.url !== options.url) {
+                    finish(speedError("redirect", "The speed-test response URL could not be verified. Check the server connection."));
+                    return;
                 }
-            };
-            request.onprogress = function (event) {
-                loaded = event.loaded;
-                if (baseBytes === 0 && now() - started >= (options.rampMs === undefined ? 1000 : options.rampMs)) {
-                    baseTime = now();
-                    baseBytes = loaded;
+                if (response.status !== 200 && response.status !== 206) {
+                    finish(speedError("http", "The server refused the download (HTTP " + response.status + ").", response.status));
+                    return;
                 }
-                var seconds = (now() - baseTime) / 1000;
-                if (loaded > baseBytes && seconds > 0) { lastMbps = (loaded - baseBytes) * 8 / seconds / 1e6; }
-                if (options.onProgress) { options.onProgress(lastMbps, loaded, (now() - started) / 1000); }
-                if (loaded >= maxBytes) { finish(); }
-            };
-            request.onload = function () { finish(); };
-            request.onerror = failed;
-            request.ontimeout = function () { finish(speedError("timeout", "The server took too long to respond.")); };
-            request.onabort = failed;
-            timer = wait(function () { finish(); }, options.durationMs || 8000);
-            request.send();
+                if (!response.body || typeof response.body.getReader !== "function") {
+                    finish(speedError("unsupported", "Bounded speed measurement is unavailable in this TV runtime."));
+                    return;
+                }
+                reader = response.body.getReader();
+                function read() {
+                    if (finished) { return; }
+                    if (now() - started >= durationMs) { finish(); return; }
+                    reader.read().then(function (chunk) {
+                        if (finished) { return; }
+                        if (now() - started >= durationMs) { finish(); return; }
+                        if (chunk.done) { finish(); return; }
+                        var bytes = chunk.value && chunk.value.byteLength;
+                        if (typeof bytes !== "number" || !isFinite(bytes) || bytes <= 0 || loaded + bytes > maxBytes) {
+                            finish(speedError("response-limit", "The speed-test response exceeded its byte limit."));
+                            return;
+                        }
+                        loaded += bytes;
+                        if (baseBytes === 0 && now() - started >= (options.rampMs === undefined ? 1000 : options.rampMs)) {
+                            baseTime = now();
+                            baseBytes = loaded;
+                        }
+                        var seconds = (now() - baseTime) / 1000;
+                        if (loaded > baseBytes && seconds > 0) { lastMbps = (loaded - baseBytes) * 8 / seconds / 1e6; }
+                        if (options.onProgress) { options.onProgress(lastMbps, loaded, (now() - started) / 1000); }
+                        if (loaded === maxBytes) { finish(); }
+                        else { read(); }
+                    }).catch(failed);
+                }
+                read();
+            }).catch(failed);
         });
         measuring.cancel = cancel;
         return measuring;

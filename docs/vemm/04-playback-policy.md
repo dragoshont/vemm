@@ -71,6 +71,13 @@ pause once. Refusal stops native playback and rejects with `avplay-pause`;
 a refused stop is reported as `avplay-stop`, never successful playback.
 Cancellation retires the movement deadline with the owning open generation.
 
+Connection-speed sampling uses the Plex transport's `redirect: "error"` and
+`credentials: "omit"` rules, then verifies the exact final URL before reading.
+It reads at most 32 MiB for at most eight seconds, discards chunks after counting,
+and aborts on completion, failure or cancellation. A changed, missing or
+redirected final URL is not a measurement. Runtimes without abortable fetch and
+incremental body reads fail explicitly; there is no unrestricted XHR fallback.
+
 ## Diagnostics and privacy
 
 Stats for nerds may show mode, reason, fallback and evidence class. It must not

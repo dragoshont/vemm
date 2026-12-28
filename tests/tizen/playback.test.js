@@ -466,78 +466,130 @@ async function run() {
     assert.strictEqual(playback.recommend(24, 1080), "1080_16", "FHD panels never get 1440p or 4K");
     assert.strictEqual(playback.recommend(25, 1080), "original", "The FHD top option is 20 Mbps");
 
-    // Throughput measurement with a fake XHR and clock.
+    // Throughput measurement through the same bounded fetch/reader seams as Plex.
     function speedRig() {
         var rig = { now: 0, timers: [], requests: [] };
+        async function settle() { for (var i = 0; i < 10; i += 1) { await Promise.resolve(); } }
         rig.options = function (extra) {
             var options = { url: "https://pms.synthetic.invalid/library/parts/1/file.mkv?X-Plex-Token=synthetic-secret",
                 now: function () { return rig.now; },
                 setTimeout: function (callback, delay) { rig.timers.push({ callback: callback, delay: delay }); return rig.timers.length; },
                 clearTimeout: function (id) { rig.timers[id - 1].cleared = true; },
-                createRequest: function () {
-                    var xhr = { headers: {}, aborted: false, status: 200, readyState: 0,
-                        open: function (method, url) { this.method = method; this.url = url; },
-                        setRequestHeader: function (name, value) { this.headers[name] = value; },
-                        send: function () { this.sent = true; },
-                        abort: function () { this.aborted = true; } };
-                    rig.requests.push(xhr);
-                    return xhr;
+                fetch: function (url, requestOptions) {
+                    var request = { options: requestOptions, aborted: false, loaded: 0, reads: 0 };
+                    requestOptions.signal.addEventListener("abort", function () { request.aborted = true; });
+                    request.response = { url: url, status: 200, body: { getReader: function () { return {
+                        read: function () {
+                            request.reads += 1;
+                            return new Promise(function (resolve, reject) { request.next = resolve; request.failRead = reject; });
+                        }
+                    }; } } };
+                    rig.requests.push(request);
+                    return new Promise(function (resolve, reject) { request.headers = resolve; request.fail = reject; });
                 } };
             Object.keys(extra || {}).forEach(function (name) { options[name] = extra[name]; });
             return options;
         };
-        rig.progress = function (at, loaded) {
+        rig.start = async function (changes) {
+            await settle();
+            var request = rig.requests[0];
+            Object.assign(request.response, changes);
+            request.headers(request.response);
+            await settle();
+            return request;
+        };
+        rig.progress = async function (at, loaded) {
             rig.now = at;
-            var xhr = rig.requests[0];
-            if (xhr.readyState < 2) { xhr.readyState = 2; xhr.onreadystatechange(); }
-            xhr.onprogress({ loaded: loaded });
+            var request = rig.requests[0];
+            request.next({ done: false, value: new Uint8Array(loaded - request.loaded) });
+            request.loaded = loaded;
+            await settle();
         };
         return rig;
     }
-    var speed = speedRig();
+    for (var responseChange of [
+        { url: "https://other.synthetic.invalid/redirect" },
+        { url: "https://pms.synthetic.invalid/different-path" },
+        { url: "" }, { redirected: true }
+    ]) {
+        var speed = speedRig();
+        var redirected = playback.measureSpeed(speed.options());
+        var refusedRedirect = assert.rejects(redirected, function (error) { return error.code === "redirect"; },
+            "An authenticated speed probe must reject a changed or ambiguous final URL");
+        var request = await speed.start(responseChange);
+        await refusedRedirect;
+        assert(request.aborted && speed.timers[0].cleared);
+        assert.strictEqual(request.reads, 0, "An unverified response must not be read");
+    }
+
+    speed = speedRig();
     var measured1 = playback.measureSpeed(speed.options());
-    var xhr1 = speed.requests[0];
-    assert.strictEqual(xhr1.method, "GET");
-    assert.strictEqual(xhr1.headers.Range, "bytes=0-33554431");
-    assert.strictEqual(xhr1.responseType, "arraybuffer", "Binary download: no text decoding on the TV");
+    request = await speed.start();
+    assert.strictEqual(request.options.method, "GET");
+    assert.strictEqual(request.options.headers.Range, "bytes=0-33554431");
+    assert.strictEqual(request.options.redirect, "error", "Redirects are refused before following a token-bearing URL");
+    assert.strictEqual(request.options.credentials, "omit");
     assert.strictEqual(speed.timers[0].delay, 8000, "The test lasts about eight seconds");
-    speed.progress(500, 1000000);
-    speed.progress(1000, 2000000);
-    speed.progress(5000, 22000000);
-    speed.progress(8000, 52000000);
+    await speed.progress(500, 1000000);
+    await speed.progress(1000, 2000000);
+    await speed.progress(5000, 22000000);
+    assert(!speed.timers[0].cleared, "Headers and body chunks must not disable the full-response deadline");
+    speed.now = 8000;
     speed.timers[0].callback();
     var result1 = await measured1;
-    assert(xhr1.aborted, "The download is aborted at the end");
-    assert(Math.abs(result1.mbps - 50 * 8 / 7) < 0.001, "The first second of ramp-up is excluded: " + result1.mbps);
-    assert.strictEqual(result1.bytes, 52000000);
+    assert(request.aborted, "The download is aborted at the deadline, including an outstanding body read");
+    assert(Math.abs(result1.mbps - 20 * 8 / 7) < 0.001, "The first second of ramp-up is excluded: " + result1.mbps);
+    assert.strictEqual(result1.bytes, 22000000);
+    var reads = request.reads;
+    await speed.progress(9000, 23000000);
+    assert.strictEqual(request.reads, reads, "Late body data must not start another read");
 
     speed = speedRig();
     var measured2 = playback.measureSpeed(speed.options());
-    speed.progress(1000, 5000000);
-    speed.progress(3000, 33554432);
+    await speed.start({ status: 206 });
+    await speed.progress(1000, 5000000);
+    await speed.progress(3000, 33554432);
     var result2 = await measured2;
     assert(speed.requests[0].aborted && speed.timers[0].cleared, "32 MB ends the test early and stops the timer");
+    assert.strictEqual(result2.bytes, 33554432);
     assert(Math.abs(result2.mbps - (33554432 - 5000000) * 8 / 2 / 1e6) < 0.001);
 
     speed = speedRig();
     var measured3 = playback.measureSpeed(speed.options());
-    speed.progress(500, 40000000);
-    speed.timers[0].callback();
+    await speed.start();
+    await speed.progress(500, 33554432);
     var result3 = await measured3;
-    assert(Math.abs(result3.mbps - 40000000 * 8 / 0.5 / 1e6) < 0.001, "A fast link that ends before ramp-up is counted whole");
+    assert(Math.abs(result3.mbps - 33554432 * 8 / 0.5 / 1e6) < 0.001, "A fast link that ends before ramp-up is counted whole");
+
+    speed = speedRig();
+    var completed = playback.measureSpeed(speed.options({ rampMs: 0 }));
+    request = await speed.start();
+    await speed.progress(1000, 1000000);
+    await speed.progress(2000, 2000000);
+    request.next({ done: true });
+    assert.strictEqual((await completed).mbps, 8, "An ordinary completed body also produces a bounded measurement");
+    assert(request.aborted && speed.timers[0].cleared);
 
     speed = speedRig();
     var failed = playback.measureSpeed(speed.options());
-    speed.requests[0].onerror();
+    var oversized = assert.rejects(failed, function (error) { return error.code === "response-limit"; },
+        "A server that ignores the Range cannot make the byte count unbounded");
+    await speed.start();
+    await speed.progress(500, 33554433);
+    await oversized;
+    assert(speed.requests[0].aborted && speed.timers[0].cleared);
+
+    speed = speedRig();
+    failed = playback.measureSpeed(speed.options());
+    await speed.start();
+    speed.requests[0].failRead(new Error("synthetic-secret"));
     var networkError = await failed.then(function () { return null; }, function (error) { return error; });
     assert(networkError && networkError.code === "network", "A network failure is reported");
     assert(!/synthetic-secret/.test(networkError.message), "Errors never carry the token");
 
     speed = speedRig();
     failed = playback.measureSpeed(speed.options());
-    speed.requests[0].status = 403;
-    speed.requests[0].readyState = 2;
-    speed.requests[0].onreadystatechange();
+    await speed.start({ status: 403 });
     networkError = await failed.then(function () { return null; }, function (error) { return error; });
     assert(networkError && networkError.code === "http" && networkError.status === 403 && /403/.test(networkError.message),
         "A refused download names the HTTP status");
@@ -545,15 +597,18 @@ async function run() {
 
     speed = speedRig();
     failed = playback.measureSpeed(speed.options());
+    await Promise.resolve();
     speed.timers[0].callback();
     networkError = await failed.then(function () { return null; }, function (error) { return error; });
     assert(networkError && networkError.code === "no-data", "No data at all within the window is a failure");
+    assert(speed.requests[0].aborted, "The same deadline aborts a request stalled before headers");
 
     speed = speedRig();
     failed = playback.measureSpeed(speed.options());
-    speed.requests[0].ontimeout();
+    await speed.start({ body: null });
     networkError = await failed.then(function () { return null; }, function (error) { return error; });
-    assert(networkError && networkError.code === "timeout", "A request timeout is reported as one");
+    assert(networkError && networkError.code === "unsupported", "No unbounded response or XHR fallback is permitted");
+    assert(speed.requests[0].aborted);
 
     // Live progress: Mbps so far, bytes and elapsed seconds; cancel() rejects and aborts the download.
     var readings = [];
@@ -561,9 +616,10 @@ async function run() {
     var watched = playback.measureSpeed(speed.options({ onProgress: function (mbps, bytes, seconds) {
         readings.push([mbps, bytes, seconds]);
     } }));
-    speed.progress(500, 1000000);
-    speed.progress(1000, 2000000);
-    speed.progress(3000, 7000000);
+    await speed.start();
+    await speed.progress(500, 1000000);
+    await speed.progress(1000, 2000000);
+    await speed.progress(3000, 7000000);
     assert.strictEqual(readings.length, 3);
     assert(Math.abs(readings[0][0] - 16) < 0.001 && readings[0][1] === 1000000 && readings[0][2] === 0.5, JSON.stringify(readings[0]));
     assert(Math.abs(readings[2][0] - 20) < 0.001 && readings[2][1] === 7000000 && readings[2][2] === 3, JSON.stringify(readings[2]));
@@ -571,6 +627,20 @@ async function run() {
     watched.cancel();
     var cancelled = await watched.then(function () { return null; }, function (error) { return error; });
     assert(cancelled && cancelled.code === "cancelled" && speed.requests[0].aborted && speed.timers[0].cleared);
+    await speed.progress(4000, 8000000);
+    assert.strictEqual(readings.length, 3, "Cancellation retires progress callbacks");
+
+    speed = speedRig();
+    watched = playback.measureSpeed(speed.options());
+    watched.cancel();
+    await assert.rejects(watched, function (error) { return error.code === "cancelled"; });
+    assert.strictEqual(speed.requests.length, 0, "Cancelling before dispatch must make no request");
+
+    var context = { module: { exports: {} }, Promise: Promise, setTimeout: setTimeout, clearTimeout: clearTimeout };
+    require("vm").runInNewContext(require("fs").readFileSync(require.resolve("../../samsung/Vemm/js/playback.js"), "utf8"), context);
+    await assert.rejects(context.module.exports.measureSpeed({
+        fetch: function () { assert.fail("A runtime without abort support must not begin an uncancellable download"); }
+    }), function (error) { return error.code === "unsupported"; });
 
     // Recent speeds: the last five numbers per server, averaged; options above 80% of it get a warning.
     var store = { data: {}, getItem: function (key) { return key in this.data ? this.data[key] : null; },

@@ -435,15 +435,28 @@ async function run() {
         var speedRequests = [];
         var speedClock = 0;
         var realNow = window.Date.now;
+        var realFetch = window.fetch;
+        var realAbortController = window.AbortController;
         window.Date.now = function () { return speedClock; };
-        window.XMLHttpRequest = function () {
-            var request = { headers: {}, status: 200, readyState: 0,
-                open: function (method, url) { this.url = url; },
-                setRequestHeader: function (name, value) { this.headers[name] = value; },
-                send: function () {}, abort: function () { this.aborted = true; } };
+        window.AbortController = AbortController;
+        window.fetch = function (url, options) {
+            if (!options.headers || !options.headers.Range) { return realFetch(url, options); }
+            var request = { url: url, options: options, loaded: 0 };
+            options.signal.addEventListener("abort", function () { request.aborted = true; });
             speedRequests.push(request);
-            return request;
+            return new Promise(function (resolve, reject) {
+                request.fail = reject;
+                request.headers = function (status) { resolve({ url: url, status: status, body: { getReader: function () {
+                    return { read: function () { return new Promise(function (next) { request.next = next; }); } };
+                } } }); };
+            });
         };
+        async function speedProgress(request, at, loaded) {
+            speedClock = at;
+            request.next({ done: false, value: new Uint8Array(loaded - request.loaded) });
+            request.loaded = loaded;
+            await settle();
+        }
         function screenText() { return window.document.querySelector("#screen").textContent; }
         function labels() { return Array.from(window.document.querySelectorAll(".screen button")).map(function (node) { return node.textContent; }); }
         click("Test connection speed");
@@ -453,14 +466,17 @@ async function run() {
         assert.strictEqual(window.document.activeElement.textContent, "Back");
         await settle();
         assert(screenText().includes("Measuring speed to this server…"), "The second phase is named");
-        assert.strictEqual(speedRequests[0].headers.Range, "bytes=0-33554431");
+        assert.strictEqual(speedRequests[0].options.headers.Range, "bytes=0-33554431");
+        assert.strictEqual(speedRequests[0].options.redirect, "error");
+        assert.strictEqual(speedRequests[0].options.credentials, "omit");
         assert(speedRequests[0].url.indexOf("/library/parts/20/file.mp4") !== -1, "It downloads a real media part");
         assert(!screenText().includes("X-Plex-Token"), "The token is never displayed");
-        speedClock = 1000; speedRequests[0].readyState = 2; speedRequests[0].onreadystatechange();
-        speedRequests[0].onprogress({ loaded: 1000000 });
-        speedClock = 3000; speedRequests[0].onprogress({ loaded: 7000000 });
+        speedRequests[0].headers(200);
+        await settle();
+        await speedProgress(speedRequests[0], 1000, 1000000);
+        await speedProgress(speedRequests[0], 3000, 7000000);
         assert(screenText().includes("24 Mbps") && screenText().includes("3 of 8 seconds"), "Live reading and progress: " + screenText());
-        speedRequests[0].onload();
+        speedRequests[0].next({ done: true });
         await settle();
         assert(screenText().includes("24 Mbps to this server. Recommended: 1080p · 16 Mbps (converts)"), screenText());
         assert.deepStrictEqual(labels(), ["Use 1080p · 16 Mbps (converts)", "Test again", "Back"]);
@@ -470,14 +486,14 @@ async function run() {
             return node.textContent === "Quality: 1080p · 16 Mbps (converts)"; }), "Use saves the recommended quality");
         click("Test connection speed");
         await settle();
-        speedRequests[1].onerror();
+        speedRequests[1].fail(new Error("Synthetic network refusal"));
         await settle();
         assert(screenText().includes("Couldn't measure speed: The connection failed (network error)"), screenText());
         assert.deepStrictEqual(labels(), ["Test again", "Back"]);
         click("Test again");
         await settle();
         assert.strictEqual(speedRequests.length, 3, "Test again starts another download");
-        speedRequests[2].status = 403; speedRequests[2].readyState = 2; speedRequests[2].onreadystatechange();
+        speedRequests[2].headers(403);
         await settle();
         assert(screenText().includes("Couldn't measure speed: HTTP 403 from the server"), screenText());
         assert(!/X-Plex-Token|server.invalid/.test(screenText()), "Failures never show URLs or tokens");
@@ -503,6 +519,8 @@ async function run() {
         click("Back");
         assert.strictEqual(headerTitle(), "Playback");
         window.Date.now = realNow;
+        window.fetch = realFetch;
+        window.AbortController = realAbortController;
         click("Quality: 1080p · 16 Mbps (converts)");
         click("Original quality");
         var skipInterval = Array.from(window.document.querySelectorAll(".settings-menu button")).find(function (node) {
