@@ -1099,6 +1099,11 @@ async function run() {
             window.document.dispatchEvent(new window.KeyboardEvent(type, { keyCode: key, repeat: !!repeat, bubbles: true }));
         }
         hideHud();
+        listener.onbufferingcomplete();
+        listener.onbufferingcomplete();
+        assert.strictEqual(window.document.querySelector(".player-hud").hidden, true,
+            "Duplicate automatic completion must not reveal a hidden HUD");
+        assert.strictEqual(hudTimers.size, 0, "Nor may it restart the viewer's five-second hide clock");
         var seekCount = seekTargets.length, originalPosition = position;
         arrow("keydown", 39);
         for (var repeat = 0; repeat < 7; repeat++) { arrow("keydown", 39, true); }
@@ -1181,6 +1186,14 @@ async function run() {
         assert.strictEqual(hudTimers.size, 0, "Remote activity during buffering must not arm hiding");
         listener.onbufferingcomplete();
         assert.strictEqual(hudTimers.size, 1, "Buffering completion must restart hiding");
+        var fillHudTimer = Array.from(hudTimers.keys())[0];
+        listener.onbufferingcomplete();
+        assert.strictEqual(Array.from(hudTimers.keys())[0], fillHudTimer, "A duplicate completion cannot reset the hide deadline");
+        listener.onbufferingstart();
+        listener.oncurrentplaytime(12001);
+        assert(!window.document.getElementById("buffering-ring"), "An advancing playing clock recovers a missed completion in the app");
+        assert.strictEqual(hudTimers.size, 1);
+        listener.oncurrentplaytime(12000);
         click("Pause / Play");
         await settle();
         assert.strictEqual(state, "PAUSED");

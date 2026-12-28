@@ -5569,6 +5569,7 @@
                         subtitleTimer = setTimeout(function () { text.textContent = ""; }, event.detail.duration || 3000);
                     }
                 } else if (event.type === "buffering") {
+                    if (hudBuffering === !!event.detail) { return; }
                     hudBuffering = !!event.detail;
                     watchStall(hudBuffering, ownPlayer);
                     if (startup.done) {

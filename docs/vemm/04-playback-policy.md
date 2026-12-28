@@ -82,6 +82,13 @@ owner's listener. Later Stop, Back, background and pagehide retire queued
 replacement/queue intentions without abandoning the native cleanup owner.
 Foreground return restores details, never a cancelled playback intention.
 
+Buffer fill notifications report transitions only. A single advancing playing
+clock can recover a missing completion; stationary or paused clocks cannot.
+Duplicate automatic callbacks neither reveal hidden controls nor restart their
+five-second deadline. Startup still waits for movement, with the existing
+buffer ring, stall/reconnect handling and buffer-size configuration unchanged.
+Clock motion does not prove a decoded picture or repair audio-only output.
+
 Native subtitle output belongs to the playback session. PMS-selected subtitles
 remain burned or app-rendered; default starts and explicit Off silence AVPlay's
 automatic text track. Only a successful Device TEXT choice enables native cues,

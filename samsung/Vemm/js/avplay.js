@@ -32,9 +32,15 @@
         var shared = nativePlayer(avplay);
         var nativeOwner = { close: close, prepare: null };
         var closing = null;
+        var buffering = false;
 
         function notify(type, detail, reason) { emit({ type: type, state: state, position: position, duration: duration, detail: detail, reason: reason }); }
         function transition(next) { state = next; notify("state"); }
+        function bufferChanged(active) {
+            if (buffering === active) { return; }
+            buffering = active;
+            notify("buffering", active);
+        }
         function error(operation) {
             var failure = new Error("Samsung playback failed during " + operation + ". Stop and retry this title.");
             failure.code = "avplay-" + operation;
@@ -63,6 +69,7 @@
             }
             position = 0;
             duration = 0;
+            buffering = false;
             transition("idle");
         }
         function close() {
@@ -210,23 +217,25 @@
                     avplay.setDisplayMethod("PLAYER_DISPLAY_MODE_LETTER_BOX");
                     listener = {
                         onbufferingstart: function () {
-                            if (ownGeneration === generation) { notify("buffering", true); }
+                            if (ownGeneration === generation) { bufferChanged(true); }
                         },
                         onbufferingprogress: function (percent) {
                             if (ownGeneration === generation) { notify("buffer-progress", percent); }
                         },
                         onbufferingcomplete: function () {
-                            if (ownGeneration === generation) { notify("buffering", false); }
+                            if (ownGeneration === generation) { bufferChanged(false); }
                         },
                         oncurrentplaytime: function (time) {
                             if (ownGeneration === generation && typeof time === "number" && isFinite(time)) {
                                 stopClock();
+                                var previous = position;
                                 position = Math.max(0, Math.round(time));
                                 // Prepared at an offset, AVPlay reports no duration until it plays.
                                 if (!duration) {
                                     try { duration = Math.max(0, Number(avplay.getDuration()) || 0); } catch (failure) { duration = 0; }
                                 }
                                 notify("time");
+                                if (state === "playing" && position > previous) { bufferChanged(false); }
                                 if (moved) { moved(); }
                             }
                         },

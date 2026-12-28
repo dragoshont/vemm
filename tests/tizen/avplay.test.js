@@ -63,6 +63,33 @@ async function run() {
     await assert.rejects(av.create({}).open("https://synthetic.invalid"), /unavailable/);
 
     native = fake();
+    events = [];
+    adapter = av.create({ avplay: native, onEvent: function (event) { events.push(event); } });
+    await adapter.open("https://synthetic.invalid/buffering", 0);
+    native.send("onbufferingstart");
+    native.send("onbufferingstart");
+    native.send("oncurrentplaytime", 0);
+    assert.deepStrictEqual(events.filter(function (event) { return event.type === "buffering"; }).map(function (event) {
+        return event.detail;
+    }), [true], "Duplicate fill callbacks and a non-advancing clock are not new transitions");
+    native.send("oncurrentplaytime", 1000);
+    native.send("onbufferingcomplete");
+    native.send("onbufferingcomplete");
+    native.send("onbufferingstart");
+    adapter.pause();
+    native.send("oncurrentplaytime", 1500);
+    assert.deepStrictEqual(events.filter(function (event) { return event.type === "buffering"; }).map(function (event) {
+        return event.detail;
+    }), [true, false, true], "An advancing clock recovers a missed completion once, but not while paused");
+    adapter.play();
+    native.send("oncurrentplaytime", 2000);
+    native.send("onbufferingcomplete");
+    assert.deepStrictEqual(events.filter(function (event) { return event.type === "buffering"; }).map(function (event) {
+        return event.detail;
+    }), [true, false, true, false]);
+    adapter.close();
+
+    native = fake();
     var prepare;
     native.prepareAsync = function (success) { prepare = success; };
     adapter = av.create({ avplay: native });
