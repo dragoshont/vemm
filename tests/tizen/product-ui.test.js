@@ -1271,7 +1271,8 @@ async function run() {
         assert.strictEqual(nativeCalls.filter(function (call) { return call === "open"; }).length, nativeOpenCount,
             "An old subtitle download cannot replace a successful native selection");
         listener.onsubtitlechange(3000, "Explicit native caption");
-        listener.oncurrentplaytime(1500);
+        position = 1500;
+        listener.oncurrentplaytime(position);
         assert.strictEqual(subtitleOverlay.textContent, "Explicit native caption",
             "A successful native selection retires the app renderer and its timed cues");
         assert(nativeCalls.includes("TEXT:7"), "The native index is 7, not PMS stream 42");
@@ -1300,7 +1301,8 @@ async function run() {
                 otherNativeQuality.click();
             }
             await settle();
-            listener.oncurrentplaytime(1500);
+            position += 1;
+            listener.oncurrentplaytime(position);
             await settle();
             var nativeReplacementDecision = requests.slice(beforeNativeReplacement.requests).find(function (request) {
                 return request.path === "/video/:/transcode/universal/decision";
@@ -1317,18 +1319,18 @@ async function run() {
             }).every(function (request) { return request.query.get("subtitleStreamID") === "42"; }),
             "Fresh negotiation must preserve the PMS selection, not write native 7 or Off");
             listener.onsubtitlechange(3000, "Restored native caption");
-            listener.oncurrentplaytime(1700);
+            position += 1;
+            listener.oncurrentplaytime(position);
             assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "Restored native caption",
                 "Fresh replacement must not resurrect the timed app renderer");
         }
-        click("Pause / Play"); await settle();
-        assert.strictEqual(state, "PAUSED", "Return to the paused track-change journey after exercising error recovery");
+        assert.strictEqual(state, "PAUSED", "Fresh native replacements preserve the viewer's paused intent");
         click("Subtitles"); click("English"); click("English");
-        await settle(); listener.oncurrentplaytime(1500); await settle();
+        await settle(); position += 1; listener.oncurrentplaytime(position); await settle();
         assert.strictEqual(requests.filter(function (request) { return /decision$/.test(request.path); }).pop()
             .query.get("subtitles"), "burn", "An explicit PMS choice must retire the native override and restore burn-in");
         click("Subtitles"); click("English"); click("Text overlay / English");
-        await settle(); listener.oncurrentplaytime(1500); await settle();
+        await settle(); position += 1; listener.oncurrentplaytime(position); await settle();
         assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "Synthetic caption",
             "Returning to app mode restores the selected overlay");
         click("Subtitles"); click("English"); click("Device tracks"); click("Samsung TEXT track 7");
@@ -1336,7 +1338,12 @@ async function run() {
         click("Subtitles");
         click("Subtitles off");
         await settle();
-        listener.oncurrentplaytime(1500);
+        var replacementPosition = position;
+        listener.oncurrentplaytime(replacementPosition);
+        await settle();
+        assert.strictEqual(state, "PLAYING", "A stationary replacement clock is not its first moving frame");
+        position = replacementPosition + 1;
+        listener.oncurrentplaytime(position);
         await settle();
         oldSubtitleListener.onsubtitlechange(3000, "Retired native caption");
         listener.onsubtitlechange(3000, "Unsolicited caption after Off");

@@ -19,13 +19,18 @@
         var count = view.getUint32(12, true);
         var unit = view.getUint32(16, true) || 1000;
         if (!count || count > MAX_FRAMES || 64 + (count + 1) * 8 > buffer.byteLength) { return null; }
+        var dataStart = 64 + (count + 1) * 8;
         var times = [];
         var offsets = [];
         for (var frame = 0; frame <= count; frame += 1) {
             var offset = view.getUint32(64 + frame * 8 + 4, true);
-            if (offset > buffer.byteLength || frame && offset < offsets[frame - 1]) { return null; }
+            if (offset < dataStart || offset > buffer.byteLength || frame && offset < offsets[frame - 1]) { return null; }
             offsets.push(offset);
-            if (frame < count) { times.push(view.getUint32(64 + frame * 8, true) * unit); }
+            if (frame < count) {
+                var time = view.getUint32(64 + frame * 8, true) * unit;
+                if (frame && time < times[frame - 1]) { return null; }
+                times.push(time);
+            }
         }
         return { times: times, offsets: offsets };
     }
@@ -55,20 +60,27 @@
         var url = "";
         var node = null;
         var image = null;
+        var request = null;
 
         function forget() {
+            if (image) { image.removeAttribute("src"); }
             if (url) { URL.revokeObjectURL(url); url = ""; }
             shown = -1;
         }
         function load() {
             if (started || closed) { return; }
             started = true;
-            Promise.resolve().then(options.load).then(function (bytes) {
+            Promise.resolve().then(function () {
+                if (closed) { return null; }
+                request = options.load();
+                return request;
+            }).then(function (bytes) {
+                request = null;
                 if (closed) { return; }
                 index = parse(bytes);
                 buffer = index ? bytes : null;
                 if (wanted) { draw(); }
-            }).catch(function () { /* previews are optional: show nothing */ });
+            }).catch(function () { request = null; /* previews are optional: show nothing */ });
         }
         function draw() {
             if (!index || !wanted) { return; }
@@ -113,11 +125,15 @@
             },
             // Ends the playback: drops the bytes, the frame and the element.
             close: function () {
+                if (closed) { return; }
                 closed = true;
                 wanted = null;
                 forget();
                 if (node && node.parentNode) { node.parentNode.removeChild(node); }
                 node = image = buffer = index = null;
+                var active = request;
+                request = null;
+                if (active && typeof active.cancel === "function") { active.cancel(); }
             }
         };
     }

@@ -4026,9 +4026,14 @@
         var speed = playerSettings && playerSettings.mbps;
         var lines = [];
         if (buffer) {
-            lines.push(translate("Buffer") + ": " + translate("{play} s to start or seek, {resume} s after a stall",
-                { play: buffer.fallback ? 1 : buffer.play, resume: buffer.resume }) +
-                (buffer.fallback ? " (" + translate("the TV refused {seconds} s", { seconds: buffer.play }) + ")" : ""));
+            var refused = buffer.playApplied === false || buffer.resumeApplied === false;
+            var play = buffer.fallback ? bufferName(1) : buffer.play < 1 ?
+                translate("{bytes} bytes", { bytes: buffer.playBytes }) : bufferName(buffer.play);
+            lines.push(translate("Native buffer requests") + ": " + translate("Play: {play}; Resume: {resume}",
+                { play: buffer.playApplied === false ? translate("TV default") : play,
+                    resume: buffer.resumeApplied === false ? translate("TV default") : bufferName(buffer.resume) }) +
+                (refused ? " (" + translate("the TV refused the buffer setting") + ")" :
+                    buffer.fallback ? " (" + translate("the TV refused {seconds} s", { seconds: buffer.play }) + ")" : ""));
         }
         if (speed) { lines.push(translate("Connection") + ": " + translate("{mbps} Mbps", { mbps: Math.round(speed * 10) / 10 })); }
         return lines;
@@ -5137,6 +5142,10 @@
         if (!player) { return; }
         var menu = playerSubmenu("Minimum buffer", "buffer");
         bufferWarning(null, menu);
+        var buffer = player.buffer && player.buffer();
+        if (buffer && (buffer.fallback || buffer.playApplied === false || buffer.resumeApplied === false)) {
+            menu.appendChild(element("p", "help-text", bufferStats()[0]));
+        }
         bufferChoices().forEach(function (seconds) {
             var chosen = preferences.minBuffer === seconds;
             button(menu, bufferName(seconds), function () {
@@ -5444,6 +5453,8 @@
             var next = window.VemmSkipMarkers.prompt(marker);
             var mode = next ? window.VemmSkipMarkers.mode(next.type, preferences, skipOverride(item, next.type)) : "";
             if (next && mode !== "button") {
+                if (mode === "auto" && (!startup.advanced || player !== ownPlayer || playerClosing ||
+                        player.snapshot().state !== "playing")) { return; }
                 // Off passes the marker by; Auto skips it once, as pressing its button would.
                 skip.skipped[next.key] = true;
                 if (mode === "auto" && player === ownPlayer && !playerClosing) {
@@ -5525,7 +5536,7 @@
         };
         // Start-up lasts until the picture moves; the spinner (and the page Play was pressed on) stays up all through
         // it, also once the buffer is full: a 2018 TV's clock started up to 0.25 s after that.
-        var startup = { started: false, done: false, position: null };
+        var startup = { started: false, done: false, advanced: false, position: null };
         function endStartup() {
             if (startup.done) { return; }
             startup.done = true;
@@ -5560,7 +5571,10 @@
                         reconnectOpens = 0;
                         reconnectFrom = null;
                     }
-                    if (startup.started && event.position !== startup.position) { endStartup(); }
+                    if (startup.started && event.position > startup.position) {
+                        startup.advanced = true;
+                        endStartup();
+                    }
                     updateSkip(event.position);
                     if (externalCues) {
                         var externalSubtitle = document.getElementById("subtitle-text");

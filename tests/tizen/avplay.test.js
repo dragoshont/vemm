@@ -262,10 +262,13 @@ async function run() {
 
     native = fake();
     adapter = av.create({ avplay: native });
-    await adapter.open("https://synthetic.invalid/stream", 0, false, { play: 1, resume: 3 });
+    var configured = { play: 1, resume: 3 };
+    await adapter.open("https://synthetic.invalid/stream", 0, false, configured);
     assert.deepStrictEqual(native.calls.slice(0, 4), ["open", "buffer:PLAYER_BUFFER_FOR_PLAY:PLAYER_BUFFER_SIZE_IN_SECOND:1",
         "buffer:PLAYER_BUFFER_FOR_RESUME:PLAYER_BUFFER_SIZE_IN_SECOND:3", "prepareAsync"],
         "Both buffers are set after open and before prepare, including values under 4 s");
+    assert.strictEqual(configured.playApplied, true);
+    assert.strictEqual(configured.resumeApplied, true);
     adapter.close();
 
     // Under a second the seconds unit cannot say it, so the play buffer goes in bytes.
@@ -276,6 +279,7 @@ async function run() {
     assert.deepStrictEqual(native.calls.slice(1, 3), ["buffer:PLAYER_BUFFER_FOR_PLAY:PLAYER_BUFFER_SIZE_IN_BYTE:506813",
         "buffer:PLAYER_BUFFER_FOR_RESUME:PLAYER_BUFFER_SIZE_IN_SECOND:1"]);
     assert.strictEqual(tiny.fallback, undefined, "An accepted value needs no fallback");
+    assert.strictEqual(tiny.playApplied, true, "The fractional setting's byte amount was accepted");
     adapter.close();
     // A refused value would leave the TV's own, much larger buffer: 1 s instead.
     [{ play: 0.5, resume: 1, playBytes: 506813 }, { play: 0.5, resume: 3, playBytes: 0 }, { play: 15, resume: 15 }].forEach(function (refused) {
@@ -304,9 +308,54 @@ async function run() {
     native = fake();
     native.setBufferingParam = function () { throw new Error("unsupported"); };
     adapter = av.create({ avplay: native });
-    await adapter.open("https://synthetic.invalid/stream", 0, false, { play: 15, resume: 15 });
+    var refusedBuffer = { play: 15, resume: 15 };
+    await adapter.open("https://synthetic.invalid/stream", 0, false, refusedBuffer);
     assert.strictEqual(adapter.snapshot().state, "playing", "An unsupported buffering API must not break playback");
+    assert.strictEqual(refusedBuffer.playApplied, false, "A rejected fallback must not report the requested play buffer as applied");
+    assert.strictEqual(refusedBuffer.resumeApplied, false, "Resume-buffer refusal must be visible separately");
     adapter.close();
+
+    native = fake();
+    var acceptBuffer = native.setBufferingParam;
+    native.setBufferingParam = function (option, unit, amount) {
+        if (option === "PLAYER_BUFFER_FOR_RESUME") { throw new Error("rejected"); }
+        acceptBuffer(option, unit, amount);
+    };
+    adapter = av.create({ avplay: native });
+    configured = { play: 1, resume: 3 };
+    await adapter.open("https://synthetic.invalid/stream", 0, false, configured);
+    assert.strictEqual(configured.playApplied, true);
+    assert.strictEqual(configured.resumeApplied, false, "An accepted play buffer does not imply an accepted resume buffer");
+    adapter.close();
+
+    native = fake();
+    acceptBuffer = native.setBufferingParam;
+    var rejectSmallBuffer = true;
+    native.setBufferingParam = function (option, unit, amount) {
+        if (rejectSmallBuffer && option === "PLAYER_BUFFER_FOR_PLAY" && amount !== 1) { throw new Error("rejected"); }
+        acceptBuffer(option, unit, amount);
+    };
+    adapter = av.create({ avplay: native });
+    configured = { play: 0.5, resume: 1, playBytes: 506813 };
+    await adapter.open("https://synthetic.invalid/stream", 0, false, configured);
+    assert.strictEqual(configured.fallback, true);
+    rejectSmallBuffer = false;
+    await adapter.open("https://synthetic.invalid/stream", 0, false, configured);
+    assert.strictEqual(configured.fallback, undefined, "A reopened buffer cannot retain a previous attempt's fallback");
+    assert.strictEqual(configured.playApplied, true);
+    adapter.close();
+
+    for (var invalidBuffer of [Infinity, NaN, -1, "8", 4294967296, 1.5]) {
+        native = fake();
+        adapter = av.create({ avplay: native });
+        configured = { play: invalidBuffer, resume: invalidBuffer };
+        await adapter.open("https://synthetic.invalid/stream", 0, false, configured);
+        assert(!native.calls.some(function (call) {
+            return /^buffer/.test(call) && call !== "buffer:PLAYER_BUFFER_FOR_PLAY:PLAYER_BUFFER_SIZE_IN_SECOND:1";
+        }), "Invalid values must never reach the unsigned-integer native buffer API");
+        assert.strictEqual(configured.resumeApplied, false);
+        adapter.close();
+    }
     // A resume prepares at the offset (PREBUFFER_MODE, set in IDLE before prepare); a background start holds in READY.
     native = fake();
     native.setStreamingProperty = function (name, value) {
@@ -350,6 +399,12 @@ async function run() {
         .then(function () { settled = true; });
     await tick();
     assert(native.calls.includes("play") && !settled, "A reopen standing in for a seek plays, but settles only when the picture moves");
+    native.send("oncurrentplaytime", 90000);
+    await tick();
+    assert.strictEqual(settled, false, "A stationary resume clock is not startup movement");
+    native.send("oncurrentplaytime", 89000);
+    await tick();
+    assert.strictEqual(settled, false, "A backward clock correction is not startup movement");
     native.send("oncurrentplaytime", 90500);
     await reopening;
     assert.strictEqual(adapter.snapshot().position, 90500);
@@ -368,6 +423,19 @@ async function run() {
     await assert.rejects(adapter.open("https://synthetic.invalid/stream", 45000, false, null, { prebuffer: true, hold: true }), /resume/,
         "A held start whose resume seek fails cannot retry while playing, so it fails");
     assert(!native.calls.includes("play"));
+    adapter.close();
+
+    native = fake();
+    native.setStreamingProperty = function () {};
+    adapter = av.create({ avplay: native });
+    var waitingPause = adapter.open("https://synthetic.invalid/stream", 45000, true, null, { prebuffer: true });
+    await tick();
+    native.send("oncurrentplaytime", 45000);
+    await tick();
+    assert(!native.calls.includes("pause"), "A paused startup must not pause on a stationary first callback");
+    native.send("oncurrentplaytime", 45500);
+    await waitingPause;
+    assert.strictEqual(native.calls.filter(function (call) { return call === "pause"; }).length, 1);
     adapter.close();
 
     // A 2018 TV starts its clock 30-250 ms after play(), throws on a pause before that, and sends its first time

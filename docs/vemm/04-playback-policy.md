@@ -107,6 +107,57 @@ five-second deadline. Startup still waits for movement, with the existing
 buffer ring, stall/reconnect handling and buffer-size configuration unchanged.
 Clock motion does not prove a decoded picture or repair audio-only output.
 
+Automatic intro/credits actions wait for an advancing clock after startup,
+without consuming a marker during prepare or a stationary/backward callback.
+A pending viewer pause takes precedence; the automatic marker remains available
+when playback resumes. Native moving/paused starts likewise ignore stationary
+and backward callbacks, retaining the existing bounded movement deadline.
+These are host ordering guarantees, not proof of the first decoded video frame.
+
+Buffer settings are attempted in native `IDLE`, before prepare. Each open records
+play and resume acceptance separately and clears the preceding open's fallback.
+A rejected play setting retains the existing one-second retry; if that or the
+resume setting is refused, the buffer menu and developer stats say **TV default**,
+not the requested seconds. Native refusal does not rewrite saved preferences.
+Nonfinite, fractional or out-of-range native integer amounts are not submitted.
+
+Samsung's [AVPlay reference](https://developer.samsung.com/smarttv/develop/api-references/samsung-product-api-references/avplay-api.html)
+documents a four-second time minimum and deprecates byte units from Tizen 5.0.
+The existing 0.5/1-second choices are historical configured/reported values to
+investigate, not supported native API facts. A 0.5-second choice requests an
+estimated byte amount with the existing 384 KiB floor; the readout shows those
+bytes, not a subsecond native time promise. Refusal follows the visible fallback
+above. A saved legacy
+0.1-second choice loads as the displayed 0.5-second choice; 0.1 is not offered.
+A successful API call is not a measurement of the native buffer or video output.
+Actual settings, sustained seeks and resource pressure still need named-model
+acceptance; defaults and buffer-sizing policy are unchanged.
+
+The preference feeds `PLAYER_BUFFER_FOR_PLAY` directly: whole-second choices
+use `PLAYER_BUFFER_SIZE_IN_SECOND`, and subsecond choices use the legacy byte
+unit. `PLAYER_BUFFER_FOR_RESUME` uses the adaptive whole-second amount. Native
+request readouts expose Play/Resume and their actual units, not a fill-time
+guarantee. The advancing-clock application startup guard is separate; there is
+no independent application timer implementing `minBuffer`. Validate the default
+request and a documented five-second developer control before historical
+subsecond cases. Five seconds is not a new UI choice or default.
+
+BIF previews retain one index and one displayed JPEG. The existing transport
+caps the index at 32 MiB and parsing at 20,000 frames; JPEG offsets must follow
+the index table and timestamps must be ordered for binary search. Hide clears
+the image source as well as its Blob URL. Close cancels only the preview's
+network/FileReader work, ignores late results and prevents deferred downloads;
+client-wide cancellation still includes that request.
+
+Artwork storage limits are disk budgets, not decoded-image memory limits.
+The existing in-memory compressed cache is capped at 1,500 downloaded entries,
+1 MiB per entry and 32–128 MiB total (about five percent of reported TV memory).
+The network download/decode queue has six active jobs; normal image admission
+refuses a queue already holding 200 images. Cached and disk images use separate
+paths, not that same concurrency gate. These source bounds do not
+measure decoded pixels, native AVPlay buffers or GPU/whole-process memory.
+Low-memory and sustained browsing/seeking acceptance remains hardware work.
+
 Native subtitle output belongs to the playback session. PMS-selected subtitles
 remain burned or app-rendered; default starts and explicit Off silence AVPlay's
 automatic text track. Only a successful Device TEXT choice enables native cues,
