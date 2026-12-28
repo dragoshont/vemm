@@ -151,7 +151,7 @@ async function run() {
         });
     };
     ["js/plex-api.js", "js/avplay.js", "js/playback.js", "js/subtitles.js", "js/preferences.js",
-        "js/session.js", "js/recents.js", "js/home-hero.js", "js/item-menu.js", "js/skip-markers.js", "js/account-preferences.js", "js/file-info.js", "js/search-ui.js", "js/preload.js", "js/i18n.js", "main.js"].forEach(function (file) {
+        "js/session.js", "js/recents.js", "js/home-hero.js", "js/item-menu.js", "js/skip-markers.js", "js/account-preferences.js", "js/file-info.js", "js/search-ui.js", "js/preload.js", "js/dev-mode.js", "js/reconnect.js", "js/track-memory.js", "js/ends-at.js", "js/i18n.js", "main.js"].forEach(function (file) {
         window.eval(fs.readFileSync(path.join(app, file), "utf8"));
     });
     function click(text) {
@@ -408,8 +408,9 @@ async function run() {
         assert.strictEqual(window.document.activeElement, sectionButtons[sectionButtons.length - 1], "Up on the first item wraps to the last");
         pressKey(40);
         assert.strictEqual(window.document.activeElement, sectionButtons[0], "Down on the last item wraps to the first");
-        click("Playback");
-        assert.strictEqual(headerTitle(), "Playback");
+        Array.from(window.document.querySelectorAll(".settings-menu button")).find(function (node) { return node.textContent === "Text overlay appearance"; }).focus();
+        click("Text overlay appearance");
+        assert.strictEqual(headerTitle(), "Text overlay appearance");
         assert(!window.document.querySelector(".screen .page-title"), "A section page has no in-content title");
         assert(window.document.querySelector(".settings-menu .menu-control"), "A section page holds its controls");
         assert(!window.document.querySelector(".settings-menu .help-text"), "Info text is not inside the list card");
@@ -417,7 +418,7 @@ async function run() {
         assert(notes, "Info text sits below the options, outside the card");
         assert(window.document.querySelector(".settings-menu").compareDocumentPosition(notes) & 4, "Info text follows the list");
         click("Back");
-        assert.strictEqual(window.document.activeElement.textContent, "Playback", "Back restores focus on the section entry");
+        assert.strictEqual(window.document.activeElement.textContent, "Text overlay appearance", "Back restores focus on the section entry");
         assert.strictEqual(headerTitle(), "Settings");
         Array.from(window.document.querySelectorAll(".settings-menu button")).find(function (node) { return node.textContent === "Language"; }).focus();
         click("Language");
@@ -898,6 +899,8 @@ async function run() {
         }).click();
         await settle();
         assert.strictEqual(mutations().length, 1, "Repeated confirmation must produce exactly one write");
+        assert(/Ends at [0-9]{1,2}:[0-9]{2} (AM|PM)/.test(window.document.querySelector(".detail-meta").textContent),
+            "The details page says when the movie would end if played now");
         click("More");
         click("Mark unwatched");
         click("Confirm mark unwatched");
@@ -1012,6 +1015,12 @@ async function run() {
         assert(!window.document.getElementById("player-menu"), "Back closes playback options");
         assert.strictEqual(window.document.activeElement, playerControls[moreIndex],
             "Back from playback options restores focus to More");
+        click("More");
+        click("Stats for nerds");
+        assert(window.document.getElementById("playback-stats").textContent.indexOf("Reason:") === -1,
+            "The decision explanation is a developer-mode readout");
+        click("Close");
+        window.localStorage.setItem("vemm-tizen-dev-mode", "1");
         click("More");
         click("Stats for nerds");
         var stats = window.document.getElementById("playback-stats");
@@ -1196,6 +1205,8 @@ async function run() {
         assert.strictEqual(nativeCalls.filter(function (call) { return call === "open"; }).length, opens,
             "Foregrounding must never start playback automatically");
         assert(window.document.querySelector(".synopsis"), "Foreground recovery must restore fresh details");
+        window.localStorage.removeItem("vemm-tizen-dev-mode");
+        window.localStorage.removeItem("vemm-tizen-error-log");
         assert.strictEqual(window.localStorage.length, 4,
             "Only the device identifier, explicitly saved preferences, recent searches and recent speed numbers are stored");
         assert(window.localStorage.getItem("vemm-tizen-recent-searches"));
