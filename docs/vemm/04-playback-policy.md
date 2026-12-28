@@ -77,6 +77,7 @@ It reads at most 32 MiB for at most eight seconds, discards chunks after countin
 and aborts on completion, failure or cancellation. A changed, missing or
 redirected final URL is not a measurement. Runtimes without abortable fetch and
 incremental body reads fail explicitly; there is no unrestricted XHR fallback.
+Settings identifies that runtime limit rather than reporting a network outage.
 
 ## Diagnostics and privacy
 

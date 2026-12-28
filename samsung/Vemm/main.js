@@ -4712,6 +4712,7 @@
     }
     function speedReason(error) {
         return translate(error && error.code === "no-media" ? "This server has no playable media to test." :
+            error && error.code === "unsupported" ? "Bounded speed measurement is unavailable in this TV runtime." :
             error && error.status ? "HTTP {status} from the server" :
             error && error.code === "timeout" ? "Timed out" :
             error && error.code === "no-data" ? "The server sent no data." :

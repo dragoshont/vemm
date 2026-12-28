@@ -497,6 +497,13 @@ async function run() {
         await settle();
         assert(screenText().includes("Couldn't measure speed: HTTP 403 from the server"), screenText());
         assert(!/X-Plex-Token|server.invalid/.test(screenText()), "Failures never show URLs or tokens");
+        window.AbortController = undefined;
+        click("Test again");
+        await settle();
+        assert(screenText().includes("Couldn't measure speed: Bounded speed measurement is unavailable in this TV runtime."),
+            "An unavailable safe transport must not be mislabeled as a network outage: " + screenText());
+        assert.strictEqual(speedRequests.length, 3, "Unsupported runtimes must not start an unrestricted download");
+        window.AbortController = AbortController;
         click("Test again");
         await settle();
         click("Back");
