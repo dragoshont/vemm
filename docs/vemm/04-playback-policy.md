@@ -65,6 +65,12 @@ flowchart TD
 Decoder refusal is stronger evidence for the current attempt than the profile
 prediction, but it is not automatically persisted as a universal model rule.
 
+A paused startup or replacement settles only after AVPlay accepts the pause.
+The first moving frame or the three-second movement deadline attempts that
+pause once. Refusal stops native playback and rejects with `avplay-pause`;
+a refused stop is reported as `avplay-stop`, never successful playback.
+Cancellation retires the movement deadline with the owning open generation.
+
 ## Diagnostics and privacy
 
 Stats for nerds may show mode, reason, fallback and evidence class. It must not
