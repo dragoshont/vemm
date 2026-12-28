@@ -1288,7 +1288,12 @@ async function run() {
         var oldSubtitleListener = listener;
         click("Subtitles off");
         await settle();
-        listener.oncurrentplaytime(1500);
+        var replacementPosition = position;
+        listener.oncurrentplaytime(replacementPosition);
+        await settle();
+        assert.strictEqual(state, "PLAYING", "A stationary replacement clock is not its first moving frame");
+        position = replacementPosition + 1;
+        listener.oncurrentplaytime(position);
         await settle();
         oldSubtitleListener.onsubtitlechange(3000, "Retired native caption");
         listener.onsubtitlechange(3000, "Unsolicited caption after Off");
