@@ -81,7 +81,12 @@ transport row; Up reaches the scrub slider. Slider/hidden-HUD Left/Right and
 dedicated media Rewind/Fast Forward retain seeking; removing redundant buttons
 previews only a local target. Key-up or900ms idle commits one serialized native
 seek; further commits retain only the latest target until the callback.
-A slow scrub callback shows buffering without replacing playback with Retry.
+A slow scrub callback shows buffering after ten seconds without replacing
+playback with Retry. A further 25 seconds without its callback is terminal:
+buffering clears and the existing explicit Retry/Stop controls become available.
+Late owned callbacks preserve pause intent without clearing that failure;
+closed or replacement sources cannot inherit them. No queued seek or automatic
+restart follows a terminal timeout.
 The overlay hides after five seconds of uninterrupted play,
 except while a skippable marker is active. Skip Intro/Credits remains visible for the segment,
 with focus on its action when it first appears; a held OK cannot issue repeated skips.

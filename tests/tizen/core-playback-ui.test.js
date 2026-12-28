@@ -145,7 +145,7 @@ async function slowScrubRecovery() {
         assert.strictEqual(ui.pendingSeeks.length, 1);
         var deadline = ui.timers.find(function (timer) { return timer.callback && !timer.interval && timer.delay === 10000; });
         assert(deadline); deadline.callback();
-        assert(!ui.d.getElementById("playback-error"), "Actual adapter timeout must show buffering, never Retry");
+        assert(!ui.d.getElementById("playback-error"), "The adapter's slow threshold shows buffering before terminal failure");
         assert(ui.d.getElementById("status").textContent.includes("Buffering"),
             "Actual status: " + ui.d.getElementById("status").textContent);
         ui.event("onbufferingcomplete");
@@ -164,6 +164,40 @@ async function slowScrubRecovery() {
         ui.completeSeek(true); await ui.settle();
         assert(!ui.d.getElementById("playback-error"), "A refused native scrub reports status without replacing the working player");
         assert.strictEqual(ui.opens.length, 1, "Slow/rejected scrub never renegotiates or reopens playback");
+    } finally { await ui.close(); }
+}
+
+async function lostScrubDeadline() {
+    var options = {}, ui = fixture(options);
+    try {
+        await ui.settle();
+        ui.click("Pause / Play");
+        options.deferSeekNative = true;
+        ui.d.dispatchEvent(new ui.w.KeyboardEvent("keydown", { keyCode: 38, bubbles: true }));
+        ui.d.dispatchEvent(new ui.w.KeyboardEvent("keydown", { keyCode: 39, bubbles: true }));
+        ui.d.dispatchEvent(new ui.w.KeyboardEvent("keyup", { keyCode: 39, bubbles: true }));
+        var slow = ui.timers.find(function (timer) { return timer.callback && !timer.interval && timer.delay === 10000; });
+        assert(slow);
+        slow.callback();
+        assert(!ui.d.getElementById("playback-error"), "A slow callback retains the initial recovery window");
+        var deadline = ui.timers.find(function (timer) { return timer.callback && !timer.interval && timer.delay === 25000; });
+        assert(deadline, "A lost normal seek must retain a terminal deadline after showing buffering");
+        deadline.callback();
+        await ui.settle();
+        assert(ui.d.getElementById("playback-error"), "A missing callback must offer explicit Retry/Stop, not buffer forever");
+        assert(!ui.d.getElementById("status").textContent.includes("Buffering"));
+        assert.strictEqual(ui.opens.length, 1, "Timeout cannot silently restart or renegotiate playback");
+        assert.strictEqual(ui.w.__settings().paused, true, "Failure retains the viewer's pause intent for Retry");
+        ui.completeSeek();
+        await ui.settle();
+        assert.strictEqual(ui.state(), "PAUSED", "An owned late callback still restores native pause");
+        assert(ui.d.getElementById("playback-error"), "A late callback cannot erase the terminal failure");
+        options.deferSeekNative = false;
+        ui.click("Retry playback");
+        await ui.settle();
+        assert.strictEqual(ui.opens.length, 2);
+        assert.strictEqual(ui.state(), "PAUSED", "Explicit Retry preserves pause");
+        assert(!ui.d.getElementById("playback-error"));
     } finally { await ui.close(); }
 }
 
@@ -296,7 +330,7 @@ async function pausedIntro() {
     } finally { await ui.close(); }
 }
 
-var cases = { scrub: slowScrubRecovery, audio: audioSelection, retry: retryPauseIntent, buffering: bufferingCountdown,
+var cases = { scrub: slowScrubRecovery, "lost-scrub": lostScrubDeadline, audio: audioSelection, retry: retryPauseIntent, buffering: bufferingCountdown,
     version: versionSelection, intro: pausedIntro };
 async function run() {
     for (var name of process.argv[2] ? [process.argv[2]] : Object.keys(cases)) {
