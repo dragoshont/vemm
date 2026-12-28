@@ -102,6 +102,12 @@ Stats for nerds may show mode, reason, fallback and evidence class. It must not
 show account/server tokens, private origins, titles in routine logs, DUIDs,
 certificate paths or raw native exception strings.
 
+Playback errors may additionally show an exact allowlisted Samsung AVPlay enum
+or WebAPI error name, alongside the failed operation. Unrecognized values,
+exception messages, URLs and detailed native records are never copied into
+that code field. This works with the older `onerror`/prepare callbacks; it does
+not require the Tizen 6+ `onerrormsg` API.
+
 Host tests prove decision contracts and fallback state transitions. They do not
 prove decoder output, HDR, audio, subtitle composition, panel quality or server
 hardware transcoding.

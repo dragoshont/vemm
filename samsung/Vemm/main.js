@@ -2601,6 +2601,9 @@
         panel.setAttribute("role", "alertdialog");
         panel.appendChild(element("h2", "", translate("Playback problem")));
         panel.appendChild(element("p", "help-text", message));
+        var nativeCode = window.VemmAvplay && window.VemmAvplay.nativeErrorCode &&
+            window.VemmAvplay.nativeErrorCode(error && error.nativeCode);
+        if (nativeCode) { panel.appendChild(element("p", "help-text", "Samsung AVPlay: " + nativeCode)); }
         button(panel, "Retry playback", function () {
             recoverPlayer(false);
         });
@@ -3190,7 +3193,7 @@
                         setStatus("Couldn't return to where you left off. Playing from the start.");
                         showHud();
                     } else if (event.type === "error") {
-                        showPlayerError({ message: event.detail });
+                        showPlayerError({ message: event.detail, nativeCode: event.nativeCode });
                     } else if (event.type === "ended") {
                         finishEpisode();
                     }

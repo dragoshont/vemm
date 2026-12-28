@@ -201,6 +201,17 @@ async function run() {
     native.send("oncurrentplaytime", 3000);
     assert.strictEqual(events.filter(function (event) { return event.type === "buffering"; }).length, 4);
     adapter.close();
+
+    native = fake();
+    events = [];
+    adapter = av.create({ avplay: native, onEvent: function (event) { events.push(event); } });
+    await adapter.open("https://synthetic.invalid/stream", 0);
+    native.send("onerror", "PLAYER_ERROR_NOT_SUPPORTED_FORMAT");
+    var streamError = events.filter(function (event) { return event.type === "error"; })[0];
+    assert.strictEqual(streamError.nativeCode, "PLAYER_ERROR_NOT_SUPPORTED_FORMAT",
+        "An asynchronous native error must reach the real UI event path with its safe code");
+    assert.strictEqual(adapter.snapshot().state, "error");
+    adapter.close();
     console.log("Tizen AVPlay state/cancellation/seek tests: passed");
 }
 run().catch(function (error) { console.error(error); process.exitCode = 1; });

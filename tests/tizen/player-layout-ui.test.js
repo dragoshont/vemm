@@ -65,7 +65,10 @@ function playerFixture(trackOptions) {
     };
     window.VemmSkipMarkers = require("../../samsung/Vemm/js/skip-markers.js");
     window.VemmSubtitles = require("../../samsung/Vemm/js/subtitles.js");
-    window.VemmAvplay = { create: function (options) { adapters += 1; callbacks.avplay = options; return {}; } };
+    window.VemmAvplay = {
+        create: function (options) { adapters += 1; callbacks.avplay = options; return {}; },
+        nativeErrorCode: require("../../samsung/Vemm/js/avplay.js").nativeErrorCode
+    };
     window.VemmPlayback = {
         create: function (options) {
             playerSettings.push(options.settings);
@@ -359,6 +362,22 @@ async function stoppedNativeCleanupFailureRemainsVisible() {
     } finally { app.dom.window.close(); }
 }
 
+async function nativeFailureCodeIsVisibleWithoutRawDiagnostics() {
+    var app = playerFixture();
+    try {
+        await app.settle();
+        app.callbacks.avplay.onEvent({ type: "error", detail: "Synthetic decoder failure",
+            nativeCode: "PLAYER_ERROR_NOT_SUPPORTED_FORMAT" });
+        assert(app.document.querySelector(".playback-error").textContent.indexOf("PLAYER_ERROR_NOT_SUPPORTED_FORMAT") !== -1,
+            "The playback problem panel must show an allowed native code for a focused reporter retest");
+        app.callbacks.avplay.onEvent({ type: "error", detail: "Synthetic decoder failure",
+            nativeCode: "PLAYER_ERROR_CONNECTION_FAILED https://pms.synthetic.invalid?X-Plex-Token=synthetic-private" });
+        assert(app.document.querySelector(".playback-error").textContent.indexOf("synthetic-private") === -1);
+        assert(app.document.querySelector(".playback-error").textContent.indexOf("pms.synthetic.invalid") === -1,
+            "Code-shaped raw native diagnostics must not enter the support panel");
+    } finally { app.dom.window.close(); }
+}
+
 async function run() {
     await hudAndPanels();
     await upNextAndTracks();
@@ -367,6 +386,7 @@ async function run() {
     await subtitleTimingZeroDetentAndTrackAvailability();
     await failedPlayerRecoveryRestartsThePipeline();
     await stoppedNativeCleanupFailureRemainsVisible();
+    await nativeFailureCodeIsVisibleWithoutRawDiagnostics();
     console.log("Tizen LG-style player HUD, panels, Up Next, tracks, timing, stats and recovery: passed (synthetic player)");
 }
 run().catch(function (error) { console.error(error.stack || error); process.exitCode = 1; });
