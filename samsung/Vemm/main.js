@@ -3535,7 +3535,7 @@
                 });
                 choice.setAttribute("aria-pressed", String(type === "audio" ?
                     String(current.audioId) === String(stream.id) :
-                    !externalCues && String(current.subtitleId) === String(stream.id)));
+                    !externalCues && !player.subtitlesEnabled() && String(current.subtitleId) === String(stream.id)));
                 if (type === "subtitle" && ["srt", "subrip", "webvtt"].indexOf(stream.codec) !== -1) {
                     button(menu, translate("Text overlay / {track}", { track: label }), function () {
                         useTextOverlay(stream, current.audioId);
@@ -3572,7 +3572,7 @@
             cycleAppearance("Text background", "subtitleBackground", ["off", "on"], backgroundName);
         }
         button(menu, "Subtitles off", function () { reload(current.audioId, 0); })
-            .setAttribute("aria-pressed", String(!current.subtitleId && !externalCues));
+            .setAttribute("aria-pressed", String(!current.subtitleId && !externalCues && !player.subtitlesEnabled()));
         var other = languageNames.filter(function (name) { return name !== preferred; });
         if (!language && preferred && other.length) {
             button(menu, "Other languages", function () { openTracks(type, "__other_languages"); }, false, "language");
@@ -3588,7 +3588,17 @@
                 button(nativeTracks, translate("Samsung {type} track {number}", { type: translate(track.type), number: track.index }), function () {
                     try {
                         player.selectTrack(track.type, track.index);
-                        if (track.type === "TEXT") { player.subtitles(true); }
+                        if (track.type === "TEXT") {
+                            player.subtitles(true);
+                            externalCues = null;
+                            playerSettings.overlaySubtitle = false;
+                            playerSettings.subtitleSidecar = false;
+                            if (subtitleTimer !== null) { clearTimeout(subtitleTimer); subtitleTimer = null; }
+                            var text = document.getElementById("subtitle-text");
+                            if (text) { text.textContent = ""; }
+                            closeSubtitleTiming();
+                            openTracks(type, language);
+                        }
                         setStatus("Samsung track selected. Verify the output on this model.");
                     } catch (error) { showPlayerError(error); }
                 });

@@ -794,6 +794,18 @@ async function run() {
         listener.onsubtitlechange(3000, "Wrong native cue");
         assert.strictEqual(subtitleOverlay.textContent, "Synthetic caption",
             "Native cues must not replace the exact PMS text-overlay stream");
+        click("Subtitles");
+        click("Device tracks");
+        click("Samsung TEXT track 7");
+        listener.onsubtitlechange(3000, "Explicit native override");
+        assert.strictEqual(subtitleOverlay.textContent, "Explicit native override",
+            "An explicit native track must retire the app text overlay");
+        listener.oncurrentplaytime(1000);
+        assert.strictEqual(subtitleOverlay.textContent, "Explicit native override",
+            "The retired app overlay must not redraw over native selection");
+        assert(!Array.from(window.document.querySelectorAll("#player-menu button")).some(function (node) {
+            return node.textContent === "Subtitle timing";
+        }), "Native selection must retire the app-overlay timing controls");
         var oldListener = listener;
         listener.oncurrentplaytime(20000);
         click("Subtitles");
@@ -812,6 +824,11 @@ async function run() {
         assert.strictEqual(offSubtitle.textContent, "Explicit native cue",
             "An explicit native track remains usable even when PMS has no selected subtitle");
         assert(nativeCalls.includes("TEXT:7"), "Device selection must use the real TEXT index, not the PMS stream id");
+        var offChoice = Array.from(window.document.querySelectorAll("#player-menu button")).find(function (node) {
+            return node.textContent === "Subtitles off";
+        });
+        assert.strictEqual(offChoice.getAttribute("aria-pressed"), "false",
+            "PMS Off must not be presented as active while an explicit native track is enabled");
         click("Subtitles off");
         await settle();
         listener.onsubtitlechange(3000, "Cue after native Off");

@@ -74,7 +74,9 @@ cannot override Off, an overlay or a replacement session.
 
 Device tracks is a separate explicit override: it uses the actual AVPlay
 `TEXT` index, not a Plex stream ID, and enables native output only after the
-selection succeeds. Off creates a new session and retires that override.
+selection succeeds. It retires the app cue renderer/timing controls and does
+not present PMS Off or a PMS track as the active native choice. Off creates
+a new session and retires that override.
 Host regressions cover these transitions; embedded-track output still needs
 the reporter's exact-model retest.
 
