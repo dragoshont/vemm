@@ -7,7 +7,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,7 +33,8 @@ def compile_adapter(sdk, classes):
         str(classes),
     ))
     subprocess.run([str(javac), "-cp", classpath, "-d", str(classes),
-                    str(ROOT / "tools/tizen/VemmSdkSigning.java")], check=True)
+                    str(ROOT / "tools/tizen/VemmSdkSigning.java"),
+                    str(ROOT / "tools/tizen/VemmVerifySignature.java")], check=True)
     return java, classpath
 
 
@@ -43,6 +43,7 @@ def main():
     parser.add_argument("version")
     parser.add_argument("--sdk", type=Path, default=Path.home() / "tizen-studio")
     parser.add_argument("--output", type=Path, default=ROOT / "samsung/dist")
+    parser.add_argument("--author-sha256", required=True)
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         parser.error("Release signing is restricted to GitHub Actions")
@@ -62,6 +63,17 @@ def main():
         build.stage(stage, args.version)
         expected = {p.relative_to(stage).as_posix(): p.read_bytes()
                     for p in stage.rglob("*") if p.is_file()}
+        compiled = work / "compiled"
+        result = subprocess.run(
+            [str(args.sdk / "tools/ide/bin/tizen"), "build-web",
+             "--output", str(compiled), "--", str(stage)],
+            text=True, capture_output=True, timeout=180)
+        if result.returncode:
+            raise RuntimeError("Normal SDK web build failed")
+        for name, data in expected.items():
+            if (compiled / name).read_bytes() != data:
+                raise RuntimeError("SDK build changed an approved product payload entry")
+        stage = compiled
         java, classpath = compile_adapter(args.sdk, work)
         command = [str(java), "-Dlog4j.configurationFile=" +
                    str(ROOT / "tools/tizen/sdk-signing-log.xml"), "-cp", classpath,
@@ -75,8 +87,21 @@ def main():
             if (stage / name).read_bytes() != data:
                 raise RuntimeError("SDK changed an approved product payload entry")
         actual = {p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()}
+        metadata = stage / ".manifest.tmp"
+        if ".manifest.tmp" in actual:
+            for name in ("author-signature.xml", "signature1.xml"):
+                if b".manifest.tmp" in (stage / name).read_bytes():
+                    raise RuntimeError("SDK metadata was included in signed product references")
+            metadata.unlink()
+            actual.remove(".manifest.tmp")
         if actual != set(expected) | {"author-signature.xml", "signature1.xml"}:
             raise RuntimeError("Unexpected signed payload inventory")
+        verification = subprocess.run(
+            [str(java), "-cp", classpath, "VemmVerifySignature",
+             str(stage), str(args.sdk), args.author_sha256],
+            text=True, capture_output=True, timeout=60)
+        if verification.returncode:
+            raise RuntimeError("Independent JDK widget signature/identity validation failed")
         args.output.mkdir(parents=True, exist_ok=True)
         target = args.output / ("Vemm-" + args.version + ".wgt")
         if target.exists():
@@ -87,6 +112,7 @@ def main():
         build.verify_package(target, expected)
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
         target.with_suffix(".wgt.sha256").write_text(digest + "  " + target.name + "\n")
+        (args.output / "Vemm-signature-verification.txt").write_text(verification.stdout)
         print(json.dumps({"package": target.name, "sha256": digest,
                           "bytes": target.stat().st_size, "payload_files": len(expected)}))
 

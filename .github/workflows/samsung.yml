@@ -54,6 +54,7 @@ jobs:
       contents: read
     env:
       TIZEN_VERSION: '6.1'
+      AUTHOR_SHA256: '38a6eefb9e75cb7f1a81922831512b69ad84de71d715c5b038564617e32d5a5e'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Cache Tizen Studio CLI
@@ -89,7 +90,7 @@ jobs:
       - name: Sign exact normal staged payload with installed SDK
         shell: bash
         run: |
-          python3 tools/tizen/ci-sign.py '${{ steps.plan.outputs.version }}' <<'VEMM_SIGNING_INPUT'
+          python3 tools/tizen/ci-sign.py '${{ steps.plan.outputs.version }}' --author-sha256 "$AUTHOR_SHA256" <<'VEMM_SIGNING_INPUT'
           ${{ secrets.VEMM_AUTHOR_P12_B64 }}
           ${{ secrets.VEMM_AUTHOR_PW }}
           VEMM_SIGNING_INPUT
@@ -101,4 +102,5 @@ jobs:
           path: |
             samsung/dist/Vemm-${{ steps.plan.outputs.version }}.wgt*
             samsung/dist/Vemm-source-*.zip*
+            samsung/dist/Vemm-signature-verification.txt
           if-no-files-found: error

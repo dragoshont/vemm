@@ -1,0 +1,139 @@
+import java.io.ByteArrayInputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.Security;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.Set;
+import javax.xml.XMLConstants;
+import javax.xml.crypto.OctetStreamData;
+import javax.xml.crypto.URIReferenceException;
+import javax.xml.crypto.dsig.XMLSignature;
+import javax.xml.crypto.dsig.XMLSignatureFactory;
+import javax.xml.crypto.dsig.dom.DOMValidateContext;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+
+/** Functional validation with the JDK XML signature implementation, not a trust claim. */
+public final class VemmVerifySignature {
+    private static String hash(byte[] bytes) throws Exception {
+        StringBuilder text = new StringBuilder();
+        for (byte value : MessageDigest.getInstance("SHA-256").digest(bytes)) {
+            text.append(String.format("%02x", value & 255));
+        }
+        return text.toString();
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path root = Paths.get(args[0]).toRealPath();
+        Path sdk = Paths.get(args[1]);
+        String expectedAuthor = args[2];
+        KeyStore stock = KeyStore.getInstance("PKCS12");
+        try (java.io.InputStream input = Files.newInputStream(sdk.resolve(
+                "tools/certificate-generator/certificates/distributor/tizen-distributor-signer.p12"))) {
+            stock.load(input, "tizenpkcs12passfordsigner".toCharArray());
+        }
+        String stockFingerprint = hash(stock.getCertificate(stock.aliases().nextElement()).getEncoded());
+        X509Certificate stockCA;
+        try (java.io.InputStream input = Files.newInputStream(sdk.resolve(
+                "tools/certificate-generator/certificates/distributor/tizen-distributor-ca.cer"))) {
+            stockCA = (X509Certificate) CertificateFactory.getInstance("X.509")
+                .generateCertificate(input);
+        }
+        // The signed widget has 64 product references, above the JDK's document default.
+        // Keep the remaining secure-validation policy and all algorithm restrictions.
+        String policy = Security.getProperty("jdk.xml.dsig.secureValidationPolicy");
+        if (policy != null) {
+            Security.setProperty("jdk.xml.dsig.secureValidationPolicy",
+                policy.replaceAll("maxReferences\\s+\\d+", "maxReferences 100"));
+        }
+        XMLSignatureFactory signatures = XMLSignatureFactory.getInstance("DOM");
+        for (String filename : new String[] {"author-signature.xml", "signature1.xml"}) {
+            DocumentBuilderFactory parser = DocumentBuilderFactory.newInstance();
+            parser.setNamespaceAware(true);
+            parser.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            parser.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            Document document = parser.newDocumentBuilder().parse(root.resolve(filename).toFile());
+            NodeList certificates = document.getElementsByTagNameNS(XMLSignature.XMLNS, "X509Certificate");
+            if (certificates.getLength() == 0) {
+                throw new SecurityException("Embedded public certificate missing");
+            }
+            X509Certificate leaf = (X509Certificate) CertificateFactory.getInstance("X.509")
+                .generateCertificate(new ByteArrayInputStream(Base64.getMimeDecoder()
+                    .decode(certificates.item(0).getTextContent())));
+            String fingerprint = hash(leaf.getEncoded());
+            if (!fingerprint.equals(filename.equals("author-signature.xml")
+                    ? expectedAuthor : stockFingerprint)) {
+                throw new SecurityException("Unexpected author or SDK distributor public identity");
+            }
+            if (filename.equals("signature1.xml")) {
+                boolean caMatched = false;
+                for (int i = 1; i < certificates.getLength(); i++) {
+                    X509Certificate certificate = (X509Certificate)
+                        CertificateFactory.getInstance("X.509").generateCertificate(
+                            new ByteArrayInputStream(Base64.getMimeDecoder()
+                                .decode(certificates.item(i).getTextContent())));
+                    if (hash(certificate.getEncoded()).equals(hash(stockCA.getEncoded()))) {
+                        caMatched = true;
+                    }
+                }
+                if (!caMatched) {
+                    throw new SecurityException("SDK distributor CA missing from public chain");
+                }
+            }
+            if (filename.equals("author-signature.xml")
+                    && !"CN=Vemm Public Release".equals(leaf.getSubjectX500Principal().getName())) {
+                throw new SecurityException("Unexpected personal author metadata");
+            }
+            DOMValidateContext context = new DOMValidateContext(
+                leaf.getPublicKey(), document.getDocumentElement());
+            context.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
+            Set<String> identifiers = new HashSet<String>();
+            NodeList elements = document.getElementsByTagName("*");
+            for (int i = 0; i < elements.getLength(); i++) {
+                Element element = (Element) elements.item(i);
+                if (element.hasAttribute("Id")) {
+                    if (!identifiers.add(element.getAttribute("Id"))) {
+                        throw new SecurityException("Duplicate XML identifier");
+                    }
+                    context.setIdAttributeNS(element, null, "Id");
+                }
+            }
+            Set<String> covered = new HashSet<String>();
+            context.setURIDereferencer((reference, cryptoContext) -> {
+                String uri = reference.getURI();
+                if (uri.startsWith("#")) {
+                    return signatures.getURIDereferencer().dereference(reference, cryptoContext);
+                }
+                try {
+                    Path path = root.resolve(java.net.URLDecoder.decode(uri, "UTF-8")).normalize();
+                    if (!path.startsWith(root) || Files.isSymbolicLink(path)
+                            || !Files.isRegularFile(path) || !covered.add(uri)) {
+                        throw new SecurityException("Invalid or duplicate payload reference");
+                    }
+                    return new OctetStreamData(Files.newInputStream(path));
+                } catch (Exception failure) {
+                    throw new URIReferenceException("Invalid widget reference", failure);
+                }
+            });
+            XMLSignature signature = signatures.unmarshalXMLSignature(context);
+            if (!signature.validate(context)) {
+                throw new SecurityException("Widget signature or referenced digest invalid");
+            }
+            int expected = filename.equals("author-signature.xml") ? 64 : 65;
+            if (covered.size() != expected) {
+                throw new SecurityException("Incomplete signed product coverage");
+            }
+            System.out.println(filename + " public-sha256=" + fingerprint
+                + " valid=true referenced-files=" + covered.size());
+        }
+        System.out.println("Scope: embedded-key signatures and references; not independent chain trust or TV acceptance");
+    }
+}
