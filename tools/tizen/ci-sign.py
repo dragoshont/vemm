@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,7 @@ def main():
     parser.add_argument("--sdk", type=Path, default=Path.home() / "tizen-studio")
     parser.add_argument("--output", type=Path, default=ROOT / "samsung/dist")
     parser.add_argument("--author-sha256", required=True)
+    parser.add_argument("--compiled-stage", type=Path, required=True)
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         parser.error("Release signing is restricted to GitHub Actions")
@@ -64,12 +66,7 @@ def main():
         expected = {p.relative_to(stage).as_posix(): p.read_bytes()
                     for p in stage.rglob("*") if p.is_file()}
         compiled = work / "compiled"
-        result = subprocess.run(
-            [str(args.sdk / "tools/ide/bin/tizen"), "build-web",
-             "--output", str(compiled), "--", str(stage)],
-            text=True, capture_output=True, timeout=180)
-        if result.returncode:
-            raise RuntimeError("Normal SDK web build failed")
+        shutil.copytree(args.compiled_stage, compiled)
         for name, data in expected.items():
             if (compiled / name).read_bytes() != data:
                 raise RuntimeError("SDK build changed an approved product payload entry")

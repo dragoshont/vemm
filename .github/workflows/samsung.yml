@@ -87,10 +87,12 @@ jobs:
           fi
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid signing version"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Normal unsigned SDK web build
+        run: python3 tools/tizen/ci-build.py '${{ steps.plan.outputs.version }}'
       - name: Sign exact normal staged payload with installed SDK
         shell: bash
         run: |
-          python3 tools/tizen/ci-sign.py '${{ steps.plan.outputs.version }}' --author-sha256 "$AUTHOR_SHA256" <<'VEMM_SIGNING_INPUT'
+          python3 tools/tizen/ci-sign.py '${{ steps.plan.outputs.version }}' --compiled-stage "$RUNNER_TEMP/vemm-unsigned-output" --author-sha256 "$AUTHOR_SHA256" <<'VEMM_SIGNING_INPUT'
           ${{ secrets.VEMM_AUTHOR_P12_B64 }}
           ${{ secrets.VEMM_AUTHOR_PW }}
           VEMM_SIGNING_INPUT

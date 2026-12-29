@@ -30,7 +30,7 @@ class DistributionTests(unittest.TestCase):
         environment.pop("GITHUB_ACTIONS", None)
         result = subprocess.run(
             ["python3", str(ROOT / "tools/tizen/ci-sign.py"), "0.3.2",
-             "--author-sha256", "0" * 64],
+             "--author-sha256", "0" * 64, "--compiled-stage", "/not-used"],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, env=environment)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("restricted to GitHub Actions", result.stderr)
@@ -38,7 +38,7 @@ class DistributionTests(unittest.TestCase):
     def test_ci_signing_rejects_missing_input_without_printing_it(self):
         result = subprocess.run(
             ["python3", str(ROOT / "tools/tizen/ci-sign.py"), "0.3.2",
-             "--author-sha256", "0" * 64],
+             "--author-sha256", "0" * 64, "--compiled-stage", "/not-used"],
             input="\n\n", capture_output=True, text=True,
             env=dict(os.environ, GITHUB_ACTIONS="true"))
         self.assertNotEqual(result.returncode, 0)
