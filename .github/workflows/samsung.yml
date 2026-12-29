@@ -13,7 +13,7 @@ name: Samsung Tizen
 on:
   push:
     branches: [main, 'release/v*']
-    # A vX.Y.Z tag publishes Vemm-X.Y.Z.wgt as a prerelease (path filters do not apply to tags).
+    # Tags create candidate artifacts only; publication is separately authorized.
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -22,6 +22,10 @@ on:
         description: 'Sign-only version (empty runs host checks only)'
         type: string
         default: ''
+      household_private:
+        description: 'Household-only encrypted signing (main dispatch only; never publish)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -60,6 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Cache Tizen Studio CLI
+        if: ${{ !inputs.household_private }}
         id: tizen-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -77,11 +82,21 @@ jobs:
           grep -q '^TIZEN_SDK_DATA_PATH=' "$HOME/tizen-studio/sdk.info" \
             || echo "TIZEN_SDK_DATA_PATH=$HOME/tizen-studio-data" >> "$HOME/tizen-studio/sdk.info"
           "$HOME/tizen-studio/tools/ide/bin/tizen" version
+      - name: Install household artifact encryption tool
+        if: ${{ inputs.household_private }}
+        run: |
+          command -v age >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends age; }
+          age --version
       - name: Choose version and signing certificate
         id: plan
         env:
           INPUT_VERSION: ${{ inputs.sign_version }}
+          HOUSEHOLD_PRIVATE: ${{ inputs.household_private }}
         run: |
+          if [[ "$HOUSEHOLD_PRIVATE" == true ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_REPOSITORY" == dragoshont/vemm ]] \
+              || { echo "::error::household signing requires main workflow dispatch"; exit 1; }
+          fi
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             version="${GITHUB_REF#refs/tags/v}"
           else
@@ -92,15 +107,29 @@ jobs:
       - name: Normal unsigned SDK web build
         run: python3 tools/tizen/ci-build.py '${{ steps.plan.outputs.version }}'
       - name: Sign Samsung VD author candidate (native acceptance pending)
+        if: ${{ !inputs.household_private }}
         shell: bash
         run: |
           python3 tools/tizen/ci-sign.py '${{ steps.plan.outputs.version }}' --compiled-stage "$RUNNER_TEMP/vemm-unsigned-output" --author-sha256 "$AUTHOR_SHA256" <<'VEMM_SIGNING_INPUT'
           ${{ secrets.VEMM_AUTHOR_P12_B64 }}
           ${{ secrets.VEMM_AUTHOR_PW }}
           VEMM_SIGNING_INPUT
+      - name: Sign and encrypt household-only two-TV candidate
+        if: ${{ inputs.household_private && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: |
+          python3 tools/tizen/ci-sign.py '${{ steps.plan.outputs.version }}' --compiled-stage "$RUNNER_TEMP/vemm-unsigned-output" --author-sha256 "$AUTHOR_SHA256" --household-private --age-recipient age1ma6vgarre66x9y5r7sye7za24mfkaddrm33cd3t92ztmj4ra09ps3n2rrr <<'VEMM_SIGNING_INPUT'
+          ${{ secrets.VEMM_AUTHOR_P12_B64 }}
+          ${{ secrets.VEMM_AUTHOR_PW }}
+          ${{ secrets.VEMM_TV_DISTRIBUTOR_P12_B64 }}
+          ${{ secrets.VEMM_TV_DISTRIBUTOR_PW }}
+          ${{ secrets.VEMM_TV_DISTRIBUTOR_SHA256 }}
+          VEMM_SIGNING_INPUT
       - name: Archive matching complete source
+        if: ${{ !inputs.household_private }}
         run: python3 samsung/source_bundle.py --output samsung/dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !inputs.household_private }}
         with:
           name: Vemm-${{ steps.plan.outputs.version }}-CANDIDATE-SamsungVD-New8plus
           path: |
@@ -108,4 +137,11 @@ jobs:
             samsung/dist/Vemm-source-*.zip*
             samsung/dist/Vemm-signature-verification.txt
             samsung/dist/Vemm-production-policy.json
+          if-no-files-found: error
+      - name: Upload encrypted household widget only
+        if: ${{ inputs.household_private && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Vemm-${{ steps.plan.outputs.version }}-HOUSEHOLD-PRIVATE-encrypted
+          path: samsung/dist/Vemm-${{ steps.plan.outputs.version }}-household.wgt.age
           if-no-files-found: error

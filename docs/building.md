@@ -91,11 +91,35 @@ Tizen 7-or-older compatibility or Samsung device-trust claim. The earlier Old
 distributor and CA were expired. A successful CI candidate still requires
 actual native install, launch and functional acceptance before publication.
 
-Dispatch the existing Samsung Tizen workflow on the exact reviewed source ref
-with `sign_version: 0.3.2`; verify the resulting author, generic distributor,
-all product bytes and signatures before publication. Download the matching
-complete-source archive from the same run and retain its actual commit identity.
-Repeat dispatches must retain the same author fingerprint. Recovery requires
+### Household-only encrypted CI artifacts
+
+The proper-author/Public-New candidate failed a Q80C clean install with an
+invalid-certificate-chain error. Do not treat its successful CI verification as
+public distribution acceptance or repeat generic signing variants implicitly.
+
+The separately authorized `household_private: true` dispatch is restricted to
+this repository's `main` branch. It reuses the retained author and separate
+`VEMM_TV_DISTRIBUTOR_P12_B64`, `VEMM_TV_DISTRIBUTOR_PW` and
+`VEMM_TV_DISTRIBUTOR_SHA256` Actions inputs. The official Samsung distributor's
+**Public privilege level does not mean public distribution**: its device-bound
+certificate and resulting widget remain household-private.
+
+The installed SDK signs only inside Actions. The runner encrypts the widget
+with standard age to the verified owner-controlled public recipient before
+uploading the single explicit `.wgt.age` artifact. It uploads no plaintext
+widget, certificate, signing container, signature report, private log or
+credential backup. The private age identity stays in owner-protected custody
+and reaches local age decryption only through standard input. This transport
+does not provide an off-Mac signing-credential backup or establish TV trust.
+Current private signing covers exactly the two verified device bindings;
+another TV requires separate normal Samsung issuance and acceptance.
+
+The non-household `sign_version` route retains the earlier generic-candidate
+artifact format; it is not the household route and its previous CI success is
+not publication acceptance. Do not retry generic variants as a workaround for
+the observed native rejection. Any later separately authorized public candidate
+needs its matching complete-source archive, exact commit and retained author
+identity as well as native acceptance. Recovery requires
 both the encrypted author container and its passphrase from an independently
 verified secure backup; do not rotate the identity just because an input is
 temporarily unavailable. Release identity and

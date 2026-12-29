@@ -35,24 +35,36 @@ public final class VemmVerifySignature {
         Path root = Paths.get(args[0]).toRealPath();
         Path sdk = Paths.get(args[1]);
         String expectedAuthor = args[2];
-        String version = args.length == 4 ? args[3] : "old";
-        if (!"old".equals(version) && !"new".equals(version)) {
+        String version = args.length >= 4 ? args[3] : "old";
+        boolean household = "private".equals(version);
+        if (!"old".equals(version) && !"new".equals(version) && !household) {
             throw new IllegalArgumentException("Expected SDK distributor version");
         }
         String suffix = "new".equals(version) ? "-new" : "";
-        KeyStore stock = KeyStore.getInstance("PKCS12");
-        try (java.io.InputStream input = Files.newInputStream(sdk.resolve(
+        String distributorFingerprint;
+        String distributorCAFingerprint;
+        if (household) {
+            distributorFingerprint = new java.io.BufferedReader(
+                new java.io.InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8)).readLine();
+            if (distributorFingerprint == null || !distributorFingerprint.matches("[0-9a-f]{64}")) {
+                throw new IllegalArgumentException("Private distributor identity input missing");
+            }
+            distributorCAFingerprint =
+                "bf18859eb024cc1d63f008dcddd643077b0de53e958f35993ff0088d1a1d31ae";
+        } else {
+            KeyStore stock = KeyStore.getInstance("PKCS12");
+            try (java.io.InputStream input = Files.newInputStream(sdk.resolve(
                 "tools/certificate-generator/certificates/distributor/tizen-distributor-signer"
                     + suffix + ".p12"))) {
-            stock.load(input, "tizenpkcs12passfordsigner".toCharArray());
-        }
-        String stockFingerprint = hash(stock.getCertificate(stock.aliases().nextElement()).getEncoded());
-        X509Certificate stockCA;
-        try (java.io.InputStream input = Files.newInputStream(sdk.resolve(
+                stock.load(input, "tizenpkcs12passfordsigner".toCharArray());
+            }
+            distributorFingerprint = hash(stock.getCertificate(stock.aliases().nextElement()).getEncoded());
+            try (java.io.InputStream input = Files.newInputStream(sdk.resolve(
                 "tools/certificate-generator/certificates/distributor/tizen-distributor-ca"
                     + suffix + ".cer"))) {
-            stockCA = (X509Certificate) CertificateFactory.getInstance("X.509")
-                .generateCertificate(input);
+                distributorCAFingerprint = hash(CertificateFactory.getInstance("X.509")
+                    .generateCertificate(input).getEncoded());
+            }
         }
         // The signed widget has 64 product references, above the JDK's document default.
         // Keep the remaining secure-validation policy and all algorithm restrictions.
@@ -77,6 +89,16 @@ public final class VemmVerifySignature {
             parser.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
             parser.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             Document document = parser.newDocumentBuilder().parse(root.resolve(filename).toFile());
+            if (household) {
+                NodeList roles = document.getElementsByTagNameNS(
+                    "http://www.w3.org/2009/xmldsig-properties", "Role");
+                String expectedRole = "http://www.w3.org/ns/widgets-digsig#role-"
+                    + (filename.equals("author-signature.xml") ? "author" : "distributor");
+                if (roles.getLength() != 1
+                        || !expectedRole.equals(((Element) roles.item(0)).getAttribute("URI"))) {
+                    throw new SecurityException("Unexpected widget signature role");
+                }
+            }
             NodeList certificates = document.getElementsByTagNameNS(XMLSignature.XMLNS, "X509Certificate");
             if (certificates.getLength() == 0) {
                 throw new SecurityException("Embedded public certificate missing");
@@ -103,7 +125,7 @@ public final class VemmVerifySignature {
             }
             String fingerprint = hash(leaf.getEncoded());
             if (!fingerprint.equals(filename.equals("author-signature.xml")
-                    ? expectedAuthor : stockFingerprint)) {
+                    ? expectedAuthor : distributorFingerprint)) {
                 throw new SecurityException("Unexpected author or SDK distributor public identity");
             }
             if (filename.equals("author-signature.xml")) {
@@ -141,12 +163,44 @@ public final class VemmVerifySignature {
                         CertificateFactory.getInstance("X.509").generateCertificate(
                             new ByteArrayInputStream(Base64.getMimeDecoder()
                                 .decode(certificates.item(i).getTextContent())));
-                    if (hash(certificate.getEncoded()).equals(hash(stockCA.getEncoded()))) {
+                    if (hash(certificate.getEncoded()).equals(distributorCAFingerprint)) {
+                        if (certificate.getBasicConstraints() < 0) {
+                            throw new SecurityException("Distributor issuer is not a CA");
+                        }
                         caMatched = true;
                     }
                 }
                 if (!caMatched) {
                     throw new SecurityException("SDK distributor CA missing from public chain");
+                }
+                if (household) {
+                    if (!(leaf.getPublicKey() instanceof java.security.interfaces.RSAKey)
+                            || ((java.security.interfaces.RSAKey) leaf.getPublicKey())
+                                .getModulus().bitLength() < 2048
+                            || leaf.getBasicConstraints() >= 0) {
+                        throw new SecurityException("Private distributor key or end-entity role invalid");
+                    }
+                    boolean[] usage = leaf.getKeyUsage();
+                    if (usage != null && !usage[0]) {
+                        throw new SecurityException("Private distributor does not permit signatures");
+                    }
+                    Set<String> devices = new HashSet<String>();
+                    int count = 0;
+                    java.util.Collection<java.util.List<?>> names = leaf.getSubjectAlternativeNames();
+                    if (names != null) {
+                        for (java.util.List<?> name : names) {
+                            if (Integer.valueOf(6).equals(name.get(0))
+                                    && name.get(1) instanceof String
+                                    && ((String) name.get(1)).startsWith("URN:tizen:deviceid=")) {
+                                devices.add((String) name.get(1));
+                                count++;
+                            }
+                        }
+                    }
+                    if (count != 2 || devices.size() != 2) {
+                        throw new SecurityException("Private distributor must bind exactly two distinct devices");
+                    }
+                    System.out.println("private-distributor-device-count=2 pinned-identity=true");
                 }
             }
             DOMValidateContext context = new DOMValidateContext(

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -22,9 +23,62 @@ def load(name, path):
 
 build = load("samsung_build", ROOT / "samsung/build.py")
 source = load("samsung_source", ROOT / "samsung/source_bundle.py")
+ci_sign = load("vemm_ci_sign", ROOT / "tools/tizen/ci-sign.py")
 
 
 class DistributionTests(unittest.TestCase):
+    def test_household_context_rejects_untrusted_events_refs_and_recipients(self):
+        context = {"GITHUB_EVENT_NAME": "workflow_dispatch",
+                   "GITHUB_REF": "refs/heads/main", "GITHUB_REPOSITORY": "dragoshont/vemm"}
+        ci_sign.require_household_context(context, ci_sign.HOUSEHOLD_RECIPIENT)
+        for key, value in (("GITHUB_EVENT_NAME", "pull_request"),
+                           ("GITHUB_REF", "refs/tags/v0.3.2"),
+                           ("GITHUB_REPOSITORY", "synthetic/fork")):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "main workflow dispatch"):
+                    ci_sign.require_household_context(dict(context, **{key: value}),
+                                                     ci_sign.HOUSEHOLD_RECIPIENT)
+        with self.assertRaisesRegex(ValueError, "owner-controlled recipient"):
+            ci_sign.require_household_context(context, "synthetic-unapproved-recipient")
+
+    def test_household_artifact_selection_excludes_all_plaintext_and_credential_files(self):
+        workflow = (ROOT / ".github/workflows/samsung.yml").read_text()
+        uploads = [step for step in re.split(r"^      - ", workflow, flags=re.MULTILINE)
+                   if "uses: actions/upload-artifact@" in step]
+        self.assertEqual(len(uploads), 2)
+        private = next(step for step in uploads if "Upload encrypted household widget only" in step)
+        public = next(step for step in uploads if step != private)
+        self.assertIn("if: ${{ !inputs.household_private }}", public)
+        self.assertIn("inputs.household_private &&", private)
+        self.assertIn("github.event_name == 'workflow_dispatch'", private)
+        self.assertIn("github.ref == 'refs/heads/main'", private)
+        selector = re.search(r"^          path: (.+)$", private, re.MULTILINE).group(1)
+        selector = selector.replace("${{ steps.plan.outputs.version }}", "0.3.2")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / "samsung/dist"
+            dist.mkdir(parents=True)
+            for name in ("Vemm-0.3.2-household.wgt.age", "Vemm-0.3.2.wgt",
+                         "Vemm-0.3.2.wgt.sha256", "private.p12", "private.crt",
+                         "signature1.xml", "Vemm-source-synthetic.zip"):
+                (dist / name).write_bytes(b"synthetic upload-selection canary")
+            self.assertEqual([p.name for p in root.glob(selector)],
+                             ["Vemm-0.3.2-household.wgt.age"])
+
+    def test_household_missing_distributor_input_fails_without_exposing_author_input(self):
+        canary = "synthetic-author-input-not-a-real-secret"
+        result = subprocess.run(
+            ["python3", str(ROOT / "tools/tizen/ci-sign.py"), "0.3.2",
+             "--author-sha256", "0" * 64, "--compiled-stage", "/not-used",
+             "--household-private", "--age-recipient", ci_sign.HOUSEHOLD_RECIPIENT],
+            input="synthetic-unused-container\n" + canary + "\n\n\n\n",
+            capture_output=True, text=True,
+            env=dict(os.environ, GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch",
+                     GITHUB_REF="refs/heads/main", GITHUB_REPOSITORY="dragoshont/vemm"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Private distributor inputs are required", result.stderr)
+        self.assertNotIn(canary, result.stdout + result.stderr)
+
     def test_ci_signing_refuses_local_execution_without_reading_private_input(self):
         environment = dict(os.environ)
         environment.pop("GITHUB_ACTIONS", None)

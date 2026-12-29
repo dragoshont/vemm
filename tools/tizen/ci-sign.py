@@ -16,6 +16,16 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
+HOUSEHOLD_RECIPIENT = "age1ma6vgarre66x9y5r7sye7za24mfkaddrm33cd3t92ztmj4ra09ps3n2rrr"
+
+
+def require_household_context(environment, recipient):
+    if (environment.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or environment.get("GITHUB_REF") != "refs/heads/main"
+            or environment.get("GITHUB_REPOSITORY") != "dragoshont/vemm"):
+        raise ValueError("Household signing requires the repository's main workflow dispatch")
+    if recipient != HOUSEHOLD_RECIPIENT:
+        raise ValueError("Household output requires the verified owner-controlled recipient")
 
 
 def sdk_tools(sdk):
@@ -47,13 +57,24 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "samsung/dist")
     parser.add_argument("--author-sha256", required=True)
     parser.add_argument("--compiled-stage", type=Path, required=True)
+    parser.add_argument("--household-private", action="store_true")
+    parser.add_argument("--age-recipient")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         parser.error("Release signing is restricted to GitHub Actions")
+    if args.household_private:
+        require_household_context(os.environ, args.age_recipient)
     encoded = sys.stdin.readline().strip()
     password = sys.stdin.readline().strip()
     if not encoded or len(password) < 24:
         parser.error("Two signing inputs are required on standard input")
+    if args.household_private:
+        distributor_encoded = sys.stdin.readline().strip()
+        distributor_password = sys.stdin.readline().strip()
+        distributor_sha256 = sys.stdin.readline().strip()
+        if (not distributor_encoded or len(distributor_password) < 24
+                or not re.fullmatch(r"[0-9a-f]{64}", distributor_sha256)):
+            parser.error("Private distributor inputs are required on standard input")
     os.umask(0o077)
     spec = importlib.util.spec_from_file_location("vemm_build", ROOT / "samsung/build.py")
     build = importlib.util.module_from_spec(spec)
@@ -77,7 +98,14 @@ def main():
                    str(ROOT / "tools/tizen/sdk-signing-log.xml"), "-cp", classpath,
                    "keycertificategenerator.VemmSdkSigning", "sign",
                    str(args.sdk), str(stage), str(p12), "new"]
-        result = subprocess.run(command, input=password + "\n", text=True,
+        signing_input = password + "\n"
+        if args.household_private:
+            distributor = work / "distributor.p12"
+            distributor.write_bytes(base64.b64decode(distributor_encoded, validate=True))
+            command[-5:] = ["sign-private", str(args.sdk), str(stage), str(p12),
+                            str(distributor), str(work / "distributor-ca.cer")]
+            signing_input += distributor_password + "\n"
+        result = subprocess.run(command, input=signing_input, text=True,
                                 capture_output=True, timeout=180)
         if result.returncode:
             raise RuntimeError("Installed SDK signing failed; private diagnostics withheld")
@@ -96,7 +124,9 @@ def main():
             raise RuntimeError("Unexpected signed payload inventory")
         verification = subprocess.run(
             [str(java), "-cp", classpath, "VemmVerifySignature",
-             str(stage), str(args.sdk), args.author_sha256, "new"],
+             str(stage), str(args.sdk), args.author_sha256,
+             "private" if args.household_private else "new"],
+            input=(distributor_sha256 + "\n") if args.household_private else None,
             text=True, capture_output=True, timeout=60)
         if verification.returncode:
             raise RuntimeError("Independent JDK signature/identity/date/issuer validation failed")
@@ -104,21 +134,8 @@ def main():
                            verification.stdout)
         if author is None:
             raise RuntimeError("Author key/validity policy report missing")
-        policy = {
-            "scope": "CANDIDATE-SamsungVD-New-Tizen8plus",
-            "signing_identity_eligible": True,
-            "publishable": False,
-            "author_sha256": args.author_sha256,
-            "author_key_bits": int(author.group(1)),
-            "author_valid_until": author.group(2),
-            "author_issuer": "Samsung VD Author CA",
-            "author_issuer_sha256": "5079196a1c32872a8bce74523fc12ad3557e2d87c56fafba7c6d09dced13b710",
-            "reason": "Proper vendor author/key/date policy passed. Actual native install, launch and functional acceptance remain required before publication.",
-            "distributor": "Stock Public/New, documented for Tizen 8+ only",
-            "device_trust_proven": False,
-        }
         args.output.mkdir(parents=True, exist_ok=True)
-        target = args.output / ("Vemm-" + args.version + ".wgt")
+        target = (work if args.household_private else args.output) / ("Vemm-" + args.version + ".wgt")
         if target.exists():
             raise FileExistsError(target)
         with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -132,7 +149,39 @@ def main():
             for name, data in expected.items():
                 if archive.read(name) != data:
                     raise RuntimeError("Packaged product bytes differ from approved staging")
+        if args.household_private:
+            encrypted = args.output / ("Vemm-" + args.version + "-household.wgt.age")
+            if encrypted.exists():
+                raise FileExistsError(encrypted)
+            result = subprocess.run(
+                ["age", "--encrypt", "--recipient", args.age_recipient,
+                 "--output", str(encrypted), str(target)],
+                capture_output=True, timeout=60)
+            if result.returncode:
+                encrypted.unlink(missing_ok=True)
+                raise RuntimeError("Household artifact encryption failed; private diagnostics withheld")
+            print(json.dumps({
+                "ciphertext": encrypted.name,
+                "ciphertext_sha256": hashlib.sha256(encrypted.read_bytes()).hexdigest(),
+                "ciphertext_bytes": encrypted.stat().st_size,
+                "payload_files": len(expected), "scope": "HOUSEHOLD-PRIVATE-TWO-TV",
+                "plaintext_uploaded": False, "device_trust_proven": False,
+            }))
+            return
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        policy = {
+            "scope": "CANDIDATE-SamsungVD-New-Tizen8plus",
+            "signing_identity_eligible": True,
+            "publishable": False,
+            "author_sha256": args.author_sha256,
+            "author_key_bits": int(author.group(1)),
+            "author_valid_until": author.group(2),
+            "author_issuer": "Samsung VD Author CA",
+            "author_issuer_sha256": "5079196a1c32872a8bce74523fc12ad3557e2d87c56fafba7c6d09dced13b710",
+            "reason": "Proper vendor author/key/date policy passed. Actual native install, launch and functional acceptance remain required before publication.",
+            "distributor": "Stock Public/New, documented for Tizen 8+ only",
+            "device_trust_proven": False,
+        }
         target.with_suffix(".wgt.sha256").write_text(digest + "  " + target.name + "\n")
         (args.output / "Vemm-signature-verification.txt").write_text(verification.stdout)
         (args.output / "Vemm-production-policy.json").write_text(
