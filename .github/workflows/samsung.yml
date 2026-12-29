@@ -56,7 +56,7 @@ jobs:
       # 6.1's standalone build-web fails in BuildProcess with a missing Eclipse
       # Plugin class (Samsung/Tizen.Issues#17). Keep the working public CLI pin.
       TIZEN_VERSION: '6.0'
-      AUTHOR_SHA256: '38a6eefb9e75cb7f1a81922831512b69ad84de71d715c5b038564617e32d5a5e'
+      AUTHOR_SHA256: '66939ebf032b905c2791c9798db615db299c52051e04d25667419f18e739348b'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Cache Tizen Studio CLI
@@ -91,7 +91,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Normal unsigned SDK web build
         run: python3 tools/tizen/ci-build.py '${{ steps.plan.outputs.version }}'
-      - name: Sign New8plus diagnostic only (production identity remains held)
+      - name: Sign Samsung VD author candidate (native acceptance pending)
         shell: bash
         run: |
           python3 tools/tizen/ci-sign.py '${{ steps.plan.outputs.version }}' --compiled-stage "$RUNNER_TEMP/vemm-unsigned-output" --author-sha256 "$AUTHOR_SHA256" <<'VEMM_SIGNING_INPUT'
@@ -102,7 +102,7 @@ jobs:
         run: python3 samsung/source_bundle.py --output samsung/dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Vemm-${{ steps.plan.outputs.version }}-DIAGNOSTIC-New8plus
+          name: Vemm-${{ steps.plan.outputs.version }}-CANDIDATE-SamsungVD-New8plus
           path: |
             samsung/dist/Vemm-${{ steps.plan.outputs.version }}.wgt*
             samsung/dist/Vemm-source-*.zip*

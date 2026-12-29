@@ -105,13 +105,15 @@ def main():
         if author is None:
             raise RuntimeError("Author key/validity policy report missing")
         policy = {
-            "scope": "DIAGNOSTIC-New-Tizen8plus",
-            "production_eligible": False,
+            "scope": "CANDIDATE-SamsungVD-New-Tizen8plus",
+            "signing_identity_eligible": True,
             "publishable": False,
             "author_sha256": args.author_sha256,
             "author_key_bits": int(author.group(1)),
             "author_valid_until": author.group(2),
-            "reason": "Current author does not meet the owner's permanent strong identity intent; strategy decision pending.",
+            "author_issuer": "Samsung VD Author CA",
+            "author_issuer_sha256": "5079196a1c32872a8bce74523fc12ad3557e2d87c56fafba7c6d09dced13b710",
+            "reason": "Proper vendor author/key/date policy passed. Actual native install, launch and functional acceptance remain required before publication.",
             "distributor": "Stock Public/New, documented for Tizen 8+ only",
             "device_trust_proven": False,
         }
@@ -137,7 +139,7 @@ def main():
             json.dumps(policy, indent=2) + "\n")
         print(json.dumps({"package": target.name, "sha256": digest,
                           "bytes": target.stat().st_size, "payload_files": len(expected),
-                          "scope": policy["scope"], "production_eligible": False,
+                          "scope": policy["scope"], "signing_identity_eligible": True,
                           "publishable": False}))
 
 

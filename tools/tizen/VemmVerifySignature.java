@@ -112,6 +112,25 @@ public final class VemmVerifySignature {
                 }
                 int bits = ((java.security.interfaces.RSAKey) leaf.getPublicKey())
                     .getModulus().bitLength();
+                if (bits < 2048 || leaf.getBasicConstraints() >= 0) {
+                    throw new SecurityException("Author key size or end-entity role does not meet policy");
+                }
+                boolean[] usage = leaf.getKeyUsage();
+                if (usage != null && !usage[0]) {
+                    throw new SecurityException("Author certificate does not permit digital signatures");
+                }
+                if (certificates.getLength() < 2) {
+                    throw new SecurityException("Samsung author issuer missing");
+                }
+                X509Certificate authorIssuer = (X509Certificate)
+                    CertificateFactory.getInstance("X.509").generateCertificate(
+                        new ByteArrayInputStream(Base64.getMimeDecoder()
+                            .decode(certificates.item(1).getTextContent())));
+                if (authorIssuer.getBasicConstraints() < 0
+                        || !hash(authorIssuer.getEncoded()).equals(
+                            "5079196a1c32872a8bce74523fc12ad3557e2d87c56fafba7c6d09dced13b710")) {
+                    throw new SecurityException("Unexpected Samsung VD Author CA or issuer role");
+                }
                 System.out.println("author-key-bits=" + bits
                     + " author-valid-until=" + leaf.getNotAfter().toInstant());
             }
