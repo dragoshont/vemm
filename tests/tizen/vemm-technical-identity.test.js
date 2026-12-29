@@ -85,7 +85,12 @@ assert(audit.includes("dragoshont/vemm"));
 var installGuide = read("docs/install-samsung.md");
 assert(installGuide.startsWith("# Install Vemm for Samsung Tizen"),
     "Current support/release install links must lead to Vemm, not a historical Plx package");
-assert(installGuide.includes("No Vemm package has been released"));
+assert(installGuide.includes("releases/tag/v0.2.0"), "Retain the actual historical Vemm release");
+assert(installGuide.includes("must be uninstalled and public 0.3.2 reinstalled"),
+    "The author migration must explicitly require reinstall");
+assert(installGuide.includes("Settings and saved sign-in may be lost"),
+    "The author migration must disclose saved-state loss");
+assert(installGuide.includes("Fresh installs are unaffected"));
 assert(installGuide.includes("VemmTvApp0.Vemm"));
 assert(!installGuide.includes("/releases/download/samsung-v"),
     "The current install guide must not offer an old package as Vemm");
