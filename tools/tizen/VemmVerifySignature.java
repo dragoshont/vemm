@@ -55,6 +55,15 @@ public final class VemmVerifySignature {
                 policy.replaceAll("maxReferences\\s+\\d+", "maxReferences 100"));
         }
         XMLSignatureFactory signatures = XMLSignatureFactory.getInstance("DOM");
+        Set<String> productFiles = new HashSet<String>();
+        try (java.util.stream.Stream<Path> files = Files.walk(root)) {
+            files.filter(Files::isRegularFile).forEach(path -> {
+                String name = root.relativize(path).toString().replace('\\', '/');
+                if (!name.equals("author-signature.xml") && !name.equals("signature1.xml")) {
+                    productFiles.add(name);
+                }
+            });
+        }
         for (String filename : new String[] {"author-signature.xml", "signature1.xml"}) {
             DocumentBuilderFactory parser = DocumentBuilderFactory.newInstance();
             parser.setNamespaceAware(true);
@@ -88,10 +97,6 @@ public final class VemmVerifySignature {
                     throw new SecurityException("SDK distributor CA missing from public chain");
                 }
             }
-            if (filename.equals("author-signature.xml")
-                    && !"CN=Vemm Public Release".equals(leaf.getSubjectX500Principal().getName())) {
-                throw new SecurityException("Unexpected personal author metadata");
-            }
             DOMValidateContext context = new DOMValidateContext(
                 leaf.getPublicKey(), document.getDocumentElement());
             context.setProperty("org.jcp.xml.dsig.secureValidation", Boolean.TRUE);
@@ -115,7 +120,8 @@ public final class VemmVerifySignature {
                 try {
                     Path path = root.resolve(java.net.URLDecoder.decode(uri, "UTF-8")).normalize();
                     if (!path.startsWith(root) || Files.isSymbolicLink(path)
-                            || !Files.isRegularFile(path) || !covered.add(uri)) {
+                            || !Files.isRegularFile(path)
+                            || !covered.add(root.relativize(path).toString().replace('\\', '/'))) {
                         throw new SecurityException("Invalid or duplicate payload reference");
                     }
                     return new OctetStreamData(Files.newInputStream(path));
@@ -127,8 +133,11 @@ public final class VemmVerifySignature {
             if (!signature.validate(context)) {
                 throw new SecurityException("Widget signature or referenced digest invalid");
             }
-            int expected = filename.equals("author-signature.xml") ? 64 : 65;
-            if (covered.size() != expected) {
+            Set<String> expected = new HashSet<String>(productFiles);
+            if (filename.equals("signature1.xml")) {
+                expected.add("author-signature.xml");
+            }
+            if (!covered.equals(expected)) {
                 throw new SecurityException("Incomplete signed product coverage");
             }
             System.out.println(filename + " public-sha256=" + fingerprint

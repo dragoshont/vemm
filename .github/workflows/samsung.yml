@@ -53,7 +53,9 @@ jobs:
     permissions:
       contents: read
     env:
-      TIZEN_VERSION: '6.1'
+      # 6.1's standalone build-web fails in BuildProcess with a missing Eclipse
+      # Plugin class (Samsung/Tizen.Issues#17). Keep the working public CLI pin.
+      TIZEN_VERSION: '6.0'
       AUTHOR_SHA256: '38a6eefb9e75cb7f1a81922831512b69ad84de71d715c5b038564617e32d5a5e'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

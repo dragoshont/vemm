@@ -77,6 +77,9 @@ the installed SDK's own generator/signer entry points with in-memory inputs;
 it does not implement signatures or edit protected profile XML. Private SDK
 diagnostic sinks are disabled and private material is removed with its temporary
 directory. Release signing is refused outside Actions.
+The CI CLI is pinned to 6.0 because the standalone 6.1 installer reproduced
+[the reported build-web runtime failure](https://github.com/Samsung/Tizen.Issues/issues/17).
+This changes the build tool only, not the approved widget payload or author.
 
 Dispatch the existing Samsung Tizen workflow on the exact reviewed source ref
 with `sign_version: 0.3.2`; verify the resulting author, generic distributor,
