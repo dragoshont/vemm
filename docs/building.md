@@ -42,7 +42,7 @@ retained Vemm author certificate. It is not an update to the historical Plx app
 and reads none of that app's tokens/preferences. Published `Plx-*.wgt`,
 `samsung-v*` tags and old source offers remain immutable history.
 
-For a separately authorized future release:
+For a separately authorized release:
 
 ```sh
 python3 samsung/source_bundle.py --output /absolute/private/release-directory
@@ -71,3 +71,86 @@ Its SDK/signing job is restricted to an explicit `vX.Y.Z` tag. It preserves
 the Vemm local-author publication handoff when a release already exists;
 ordinary CI artifacts are not signed production updates. Release identity and
 post-publication checks are in [the transition contract](samsung-project-transition.md).
+
+## Public WGT: retained author and SDK-generic distributor
+
+The [published v0.2.0 notes](https://github.com/dragoshont/vemm/releases/tag/v0.2.0)
+record the proven public-distribution policy: the public WGT used the stock
+SDK generic distributor, the same retained Vemm author and identical product
+payload as the private TV package, but different distributor signatures and
+package checksum. Private TV-bound distributor certificates were not published
+because they contained device identifiers. This is historical method evidence,
+not proof that a later package has been built or accepted by every TV.
+
+### Preconditions and normal local command
+
+Use the already-installed SDK and the existing retained release author through
+the authorized normal release setup. `samsung/release.py` expects the existing
+release-author container and password input at its configured `VEMM_RELEASE_DIR`;
+`samsung/build.py` also supports the existing `VEMM_AUTHOR_P12` /
+`VEMM_AUTHOR_PW` setup. Do not put credential values in documentation, logs or
+commands shared with others. Do not create a replacement author merely because
+one default directory is absent.
+
+From the exact clean committed release source, with signing authorized:
+
+```sh
+python3 samsung/release.py X.Y.Z --no-publish --notes-file /path/to/approved-notes.md
+```
+
+This creates the matching complete-source archive and signs locally without
+publishing. The normal `build.py` path uses the SDK's stock distributor under
+`tools/certificate-generator/certificates/distributor/`, not the distributor
+from an arbitrary active household profile. Its temporary profile bookkeeping
+must preserve the prior persistent profile bytes and the existing author/key.
+Use one signing owner. No SDK installation, new certificate, credential export
+or private-profile change is implied.
+
+An existing working private profile proves its author can be used by that
+profile; it does not prove that the local public-release input is configured.
+If the normal public input is absent, use only a supported SDK-managed
+protected-reference route that leaves the persistent private profile intact.
+Do not decrypt/export credentials, duplicate protected blobs, hand-edit signing
+XML or use a different default author as a workaround. When the installed SDK
+cannot select the retained author with a generic distributor through a
+supported route, report that exact capability/input gap. The owner can resolve
+it through normal Certificate Manager or the existing release-author setup;
+do not invent a credential manager or silently create another identity.
+
+### Exact-payload companion and privacy checks
+
+For an already-qualified private candidate, preserve its WGT and rollback
+unchanged. Prepare a separate public companion only through the authorized
+normal SDK route; do not rebuild or change product source merely to change
+distribution signing. Compare every non-signature WGT entry byte-for-byte,
+including the version-stamped manifest, icon, all scripts/styles and legal
+inventory. Require the exact same author certificate/public-key identity.
+Only the distributor/signature container and resulting WGT checksum may differ.
+
+Inspect the actual embedded public certificate metadata without publishing
+identifier values. Public certificates are expected in a signed WGT and are
+not private keys. An already-public author/contact identity alone is not a
+new private-account leak. Device-labelled SAN entries or other private
+household/account bindings are different: keep that package private. Compare
+the proposed generic distributor against the known SDK/public reference;
+never upload a household WGT, including as a draft asset, just because signing
+or signature-reference checks passed.
+
+Verify archive paths/inventory, app/package/version, signature structure and
+references, all file digests, and ordinary SDK/installed signature verification
+where available. State the actual scope: reference/digest checks alone do not
+verify the signature value, trust chain, distributor device coverage or Store
+approval. Do not weaken verification to make packaging succeed.
+
+Write a new checksum from the actual public WGT and retain a distinct private
+comparison checksum. Correlate the public payload with its exact source
+commit/tag, supported version-staging override, matching complete source ZIP
+and GPL/notices. Never call an inventory digest a Git commit or point a release
+at a stale main snapshot. Never replace published assets or tags.
+
+Generic-distributor installation is model/profile dependent. Private normal
+update/playback evidence does not establish that the generic package was
+installed, or that every target accepts it. A signature-only companion does
+not by itself require another TV run to prepare release metadata; any actual
+installation/acceptance claim must still name its package and observed scope.
+Publication and social messages retain their separate owner approval.

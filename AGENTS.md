@@ -164,6 +164,12 @@ authorized release: clean source, exact version, matching complete source
 archive, notices, checksums and Vemm-author signing; named-model rollout
 is a separate acceptance step.
 
+For a public WGT, follow the [retained-author / SDK-generic distributor
+recipe](docs/building.md#public-wgt-retained-author-and-sdk-generic-distributor).
+A working private TV profile is not automatically public-upload safe. Keep its
+device-bound distributor private; preserve the author and exact product
+payload, and verify the public companion's metadata and distinct checksum.
+
 Use this repository's Issues and `SECURITY.md`, never the upstream author's
 support/funding channels. Preserve history, releases and source offers.
 The canonical repository is `dragoshont/vemm`; final trademark clearance and
