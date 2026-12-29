@@ -37,14 +37,18 @@ public final class VemmSdkSigning {
                     "-a", "vemm-public-author-v1", "-cn", "Vemm Public Release"
                 });
                 passed = Files.isRegularFile(Paths.get(args[2]));
-            } else if ("sign".equals(args[0]) && args.length == 4) {
+            } else if ("sign".equals(args[0]) && args.length == 5) {
                 Path distributor = sdk.resolve(
                     "tools/certificate-generator/certificates/distributor");
+                if (!"old".equals(args[4]) && !"new".equals(args[4])) {
+                    throw new IllegalArgumentException("Expected SDK distributor version");
+                }
+                String suffix = "new".equals(args[4]) ? "-new" : "";
                 TizenSigner.main(new String[] {
                     args[2], "", args[3], password,
-                    distributor.resolve("tizen-distributor-signer.p12").toString(),
+                    distributor.resolve("tizen-distributor-signer" + suffix + ".p12").toString(),
                     "tizenpkcs12passfordsigner",
-                    distributor.resolve("tizen-distributor-ca.cer").toString(),
+                    distributor.resolve("tizen-distributor-ca" + suffix + ".cer").toString(),
                     "", "", "", ""
                 });
                 passed = Files.isRegularFile(Paths.get(args[2], "author-signature.xml"))

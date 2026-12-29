@@ -91,7 +91,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Normal unsigned SDK web build
         run: python3 tools/tizen/ci-build.py '${{ steps.plan.outputs.version }}'
-      - name: Sign exact normal staged payload with installed SDK
+      - name: Sign New8plus diagnostic only (production identity remains held)
         shell: bash
         run: |
           python3 tools/tizen/ci-sign.py '${{ steps.plan.outputs.version }}' --compiled-stage "$RUNNER_TEMP/vemm-unsigned-output" --author-sha256 "$AUTHOR_SHA256" <<'VEMM_SIGNING_INPUT'
@@ -102,9 +102,10 @@ jobs:
         run: python3 samsung/source_bundle.py --output samsung/dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Vemm-${{ steps.plan.outputs.version }}
+          name: Vemm-${{ steps.plan.outputs.version }}-DIAGNOSTIC-New8plus
           path: |
             samsung/dist/Vemm-${{ steps.plan.outputs.version }}.wgt*
             samsung/dist/Vemm-source-*.zip*
             samsung/dist/Vemm-signature-verification.txt
+            samsung/dist/Vemm-production-policy.json
           if-no-files-found: error

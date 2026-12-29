@@ -35,15 +35,22 @@ public final class VemmVerifySignature {
         Path root = Paths.get(args[0]).toRealPath();
         Path sdk = Paths.get(args[1]);
         String expectedAuthor = args[2];
+        String version = args.length == 4 ? args[3] : "old";
+        if (!"old".equals(version) && !"new".equals(version)) {
+            throw new IllegalArgumentException("Expected SDK distributor version");
+        }
+        String suffix = "new".equals(version) ? "-new" : "";
         KeyStore stock = KeyStore.getInstance("PKCS12");
         try (java.io.InputStream input = Files.newInputStream(sdk.resolve(
-                "tools/certificate-generator/certificates/distributor/tizen-distributor-signer.p12"))) {
+                "tools/certificate-generator/certificates/distributor/tizen-distributor-signer"
+                    + suffix + ".p12"))) {
             stock.load(input, "tizenpkcs12passfordsigner".toCharArray());
         }
         String stockFingerprint = hash(stock.getCertificate(stock.aliases().nextElement()).getEncoded());
         X509Certificate stockCA;
         try (java.io.InputStream input = Files.newInputStream(sdk.resolve(
-                "tools/certificate-generator/certificates/distributor/tizen-distributor-ca.cer"))) {
+                "tools/certificate-generator/certificates/distributor/tizen-distributor-ca"
+                    + suffix + ".cer"))) {
             stockCA = (X509Certificate) CertificateFactory.getInstance("X.509")
                 .generateCertificate(input);
         }
@@ -77,10 +84,36 @@ public final class VemmVerifySignature {
             X509Certificate leaf = (X509Certificate) CertificateFactory.getInstance("X.509")
                 .generateCertificate(new ByteArrayInputStream(Base64.getMimeDecoder()
                     .decode(certificates.item(0).getTextContent())));
+            for (int i = 0; i < certificates.getLength(); i++) {
+                X509Certificate certificate = (X509Certificate)
+                    CertificateFactory.getInstance("X.509").generateCertificate(
+                        new ByteArrayInputStream(Base64.getMimeDecoder()
+                            .decode(certificates.item(i).getTextContent())));
+                certificate.checkValidity();
+                if (i + 1 < certificates.getLength()) {
+                    X509Certificate issuer = (X509Certificate)
+                        CertificateFactory.getInstance("X.509").generateCertificate(
+                            new ByteArrayInputStream(Base64.getMimeDecoder()
+                                .decode(certificates.item(i + 1).getTextContent())));
+                    if (!certificate.getIssuerX500Principal().equals(issuer.getSubjectX500Principal())) {
+                        throw new SecurityException("Embedded issuer order mismatch");
+                    }
+                    certificate.verify(issuer.getPublicKey());
+                }
+            }
             String fingerprint = hash(leaf.getEncoded());
             if (!fingerprint.equals(filename.equals("author-signature.xml")
                     ? expectedAuthor : stockFingerprint)) {
                 throw new SecurityException("Unexpected author or SDK distributor public identity");
+            }
+            if (filename.equals("author-signature.xml")) {
+                if (!(leaf.getPublicKey() instanceof java.security.interfaces.RSAKey)) {
+                    throw new SecurityException("Unexpected author public-key type");
+                }
+                int bits = ((java.security.interfaces.RSAKey) leaf.getPublicKey())
+                    .getModulus().bitLength();
+                System.out.println("author-key-bits=" + bits
+                    + " author-valid-until=" + leaf.getNotAfter().toInstant());
             }
             if (filename.equals("signature1.xml")) {
                 boolean caMatched = false;
@@ -143,6 +176,7 @@ public final class VemmVerifySignature {
             System.out.println(filename + " public-sha256=" + fingerprint
                 + " valid=true referenced-files=" + covered.size());
         }
-        System.out.println("Scope: embedded-key signatures and references; not independent chain trust or TV acceptance");
+        System.out.println("Scope: signatures, references, issuer links and current dates;"
+            + " not device root trust or production identity eligibility");
     }
 }

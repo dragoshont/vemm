@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -75,7 +76,7 @@ def main():
         command = [str(java), "-Dlog4j.configurationFile=" +
                    str(ROOT / "tools/tizen/sdk-signing-log.xml"), "-cp", classpath,
                    "keycertificategenerator.VemmSdkSigning", "sign",
-                   str(args.sdk), str(stage), str(p12)]
+                   str(args.sdk), str(stage), str(p12), "new"]
         result = subprocess.run(command, input=password + "\n", text=True,
                                 capture_output=True, timeout=180)
         if result.returncode:
@@ -95,10 +96,25 @@ def main():
             raise RuntimeError("Unexpected signed payload inventory")
         verification = subprocess.run(
             [str(java), "-cp", classpath, "VemmVerifySignature",
-             str(stage), str(args.sdk), args.author_sha256],
+             str(stage), str(args.sdk), args.author_sha256, "new"],
             text=True, capture_output=True, timeout=60)
         if verification.returncode:
-            raise RuntimeError("Independent JDK widget signature/identity validation failed")
+            raise RuntimeError("Independent JDK signature/identity/date/issuer validation failed")
+        author = re.search(r"author-key-bits=(\d+) author-valid-until=(\S+)",
+                           verification.stdout)
+        if author is None:
+            raise RuntimeError("Author key/validity policy report missing")
+        policy = {
+            "scope": "DIAGNOSTIC-New-Tizen8plus",
+            "production_eligible": False,
+            "publishable": False,
+            "author_sha256": args.author_sha256,
+            "author_key_bits": int(author.group(1)),
+            "author_valid_until": author.group(2),
+            "reason": "Current author does not meet the owner's permanent strong identity intent; strategy decision pending.",
+            "distributor": "Stock Public/New, documented for Tizen 8+ only",
+            "device_trust_proven": False,
+        }
         args.output.mkdir(parents=True, exist_ok=True)
         target = args.output / ("Vemm-" + args.version + ".wgt")
         if target.exists():
@@ -117,8 +133,12 @@ def main():
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
         target.with_suffix(".wgt.sha256").write_text(digest + "  " + target.name + "\n")
         (args.output / "Vemm-signature-verification.txt").write_text(verification.stdout)
+        (args.output / "Vemm-production-policy.json").write_text(
+            json.dumps(policy, indent=2) + "\n")
         print(json.dumps({"package": target.name, "sha256": digest,
-                          "bytes": target.stat().st_size, "payload_files": len(expected)}))
+                          "bytes": target.stat().st_size, "payload_files": len(expected),
+                          "scope": policy["scope"], "production_eligible": False,
+                          "publishable": False}))
 
 
 if __name__ == "__main__":
