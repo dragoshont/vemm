@@ -100,6 +100,31 @@ owner's listener. Later Stop, Back, background and pagehide retire queued
 replacement/queue intentions without abandoning the native cleanup owner.
 Foreground return restores details, never a cancelled playback intention.
 
+READY resume, PLAYING retry and user seeks share the native seek owner.
+Cancelling a JavaScript promise or reaching its deadline does not settle that
+operation. Stop, Back and another adapter's open wait for its actual
+success/error callback before native stop/close. Other native controls and
+getters are not called while prepare/seek is outstanding; snapshots remain
+cached. Missing settlement produces `avplay-seek-close-timeout` and retains the
+unsafe owner without forced teardown; an actual late callback can release
+cleanup. A seek cancelled before native dispatch needs no such wait.
+
+A READY error callback may retry the resume from PLAYING. A missing READY
+callback instead fails visibly within the resume deadline without playing or
+issuing another seek. A missing PLAYING retry callback likewise reports a
+bounded failure, not a claim that playback resumed from the start. Movement
+and pause deadlines do not authorize native calls over an unsettled seek.
+This replaces the historical missing-READY-callback workaround that violated
+Samsung's callback-before-other-API constraint; it is not a 2017 acceptance
+claim. Host ordering checks do not prove a particular TV freeze or its cause.
+
+A source-only compatibility candidate routes a detected Tizen 3 nonzero HLS
+start through standard async prepare and the callback-owned resume seek, without
+optional `PREBUFFER_MODE`. Decision/start use offset zero; the seek retains the
+original millisecond target. Other runtimes, unknown profiles, zero starts and
+direct play keep their existing paths. This unqualified hypothesis is not a
+claim that PREBUFFER is unsupported or caused the observed MU preparation stall.
+
 Buffer fill notifications report transitions only. A single advancing playing
 clock can recover a missing completion; stationary or paused clocks cannot.
 Duplicate automatic callbacks neither reveal hidden controls nor restart their

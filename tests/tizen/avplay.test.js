@@ -191,19 +191,75 @@ async function run() {
     await assert.rejects(adapter.open("https://synthetic.invalid"), /prepare-timeout/);
     await assert.rejects(adapter.close(), /prepare-close-timeout/);
 
-    native = fake();
-    adapter = av.create({ avplay: native });
-    await adapter.open("https://synthetic.invalid", 0);
     var completeSeek;
+    var seeking;
+    for (var seekSettlement of ["success", "failure"]) {
+        native = fake();
+        adapter = av.create({ avplay: native });
+        await adapter.open("https://synthetic.invalid", 0);
+        var failSeek;
+        completeSeek = undefined;
+        native.seekTo = function (target, success, failure) { completeSeek = success; failSeek = failure; };
+        seeking = adapter.seek(50000);
+        var seekFailure = assert.rejects(seeking, /cancelled/);
+        assert.strictEqual(completeSeek, undefined, "The native seek waits for the new position to be painted");
+        await tick();
+        assert.throws(function () { adapter.pause(); }, /seek.*progress/,
+            "Pause cannot call native AVPlay during the outstanding asynchronous seek");
+        assert.throws(function () { adapter.tracks(); }, /seek.*progress/);
+        assert.throws(function () { adapter.subtitles(false); }, /seek.*progress/);
+        var seekClose = adapter.close();
+        await seekFailure;
+        assert(!native.calls.includes("stop") && !native.calls.includes("close"),
+            "Cancelling a JavaScript seek must not stop/close its still-outstanding native operation");
+        assert.strictEqual(adapter.close(), seekClose, "Repeated close joins one retained seek cleanup");
+        secondAdapter = av.create({ avplay: native });
+        secondOpen = secondAdapter.open("https://synthetic.invalid/reentry", 0);
+        assert.strictEqual(native.calls.filter(function (call) { return call === "open"; }).length, 1,
+            "A different adapter cannot open over the outstanding native seek");
+        if (seekSettlement === "success") { completeSeek(); } else { failSeek("PLAYER_ERROR_SEEK_FAILED"); }
+        await seekClose;
+        await secondOpen;
+        assert.strictEqual(adapter.snapshot().position, 0, "Retired seek results do not restore the old playhead");
+        var replacementState = secondAdapter.snapshot();
+        completeSeek(); failSeek("PLAYER_ERROR_SEEK_FAILED");
+        assert.deepStrictEqual(secondAdapter.snapshot(), replacementState, "Duplicate late callbacks cannot own the replacement");
+        await secondAdapter.close();
+    }
+
+    native = fake();
+    adapter = av.create({ avplay: native, seekTimeout: 5, closeTimeout: 5 });
+    await adapter.open("https://synthetic.invalid/missing-seek", 0);
     native.seekTo = function (target, success) { completeSeek = success; };
-    var seeking = adapter.seek(50000);
-    var seekFailure = assert.rejects(seeking, /cancelled/);
-    assert.strictEqual(completeSeek, undefined, "The native seek waits for the new position to be painted");
-    await tick();
-    adapter.close();
+    seeking = adapter.seek(50000);
+    await assert.rejects(seeking, /seek-timeout/);
+    await assert.rejects(adapter.seek(60000), /already/, "A logical timeout does not admit a second native seek");
+    seekClose = adapter.close();
+    await assert.rejects(seekClose, /seek-close-timeout/);
+    secondAdapter = av.create({ avplay: native });
+    await assert.rejects(secondAdapter.open("https://synthetic.invalid/blocked-seek", 0), /seek-close-timeout/);
+    assert(!native.calls.includes("stop") && !native.calls.includes("close"),
+        "A logical seek timeout cannot authorize forced native teardown");
     completeSeek();
-    await seekFailure;
-    assert.strictEqual(adapter.snapshot().position, 0, "An old seek callback must not change a closed player");
+    await tick();
+    assert.strictEqual(native.getState(), "NONE", "Actual late settlement releases retained native cleanup safely");
+    await secondAdapter.open("https://synthetic.invalid/explicit-retry", 0);
+    await secondAdapter.close();
+
+    for (var resumeSettlement of ["success", "failure"]) {
+        native = fake();
+        native.seekTo = function (target, success, failure) { completeSeek = success; failSeek = failure; };
+        adapter = av.create({ avplay: native });
+        var opening = adapter.open("https://synthetic.invalid/pending-ready-resume", 5000);
+        var resumeCancelled = assert.rejects(opening, /cancelled/);
+        seekClose = adapter.close();
+        assert(!native.calls.includes("stop") && !native.calls.includes("close"),
+            "READY resume seeking retains native ownership through Back too");
+        if (resumeSettlement === "success") { completeSeek(); } else { failSeek("PLAYER_ERROR_SEEK_FAILED"); }
+        await resumeCancelled;
+        await seekClose;
+        assert(!native.calls.includes("play"), "A retired READY resume callback must not start playback");
+    }
 
     native = fake();
     adapter = av.create({ avplay: native, seekTimeout: 5 });
@@ -217,30 +273,59 @@ async function run() {
     completeSeek();
     assert.strictEqual(adapter.snapshot().position, 0, "A timed-out seek must not later mutate the playhead");
     adapter.close();
-    // Tizen 3.0 (UE55MU6172): reopening a transcode at 6690 s after an audio switch left AVPlay
-    // READY forever, because a READY-state seekTo on HLS never called back.
+    // An actual READY seek error permits the supported PLAYING retry; silence does not.
     native = fake();
     var seeks = [];
-    native.seekTo = function (target, success) {
+    native.seekTo = function (target, success, failure) {
         seeks.push(native.getState());
-        if (native.getState() === "PLAYING") { success(); }
+        if (native.getState() === "PLAYING") { success(); } else { failure("PLAYER_ERROR_SEEK_FAILED"); }
     };
     adapter = av.create({ avplay: native, resumeSeekTimeout: 5 });
     await adapter.open("https://synthetic.invalid/stream", 6690000);
-    assert.strictEqual(adapter.snapshot().state, "playing", "A silent READY seek must not strand the player in READY");
+    assert.strictEqual(adapter.snapshot().state, "playing", "An acknowledged READY failure can retry after playback starts");
     assert.deepStrictEqual(seeks, ["READY", "PLAYING"], "The resume seek must be retried once playback has started");
     assert.strictEqual(native.getState(), "PLAYING");
     adapter.close();
 
     native = fake();
-    native.seekTo = function () {};
+    native.seekTo = function (target, success) { completeSeek = success; };
+    adapter = av.create({ avplay: native, resumeSeekTimeout: 5, closeTimeout: 5 });
+    await assert.rejects(adapter.open("https://synthetic.invalid/missing-ready", 6690000), /resume/);
+    assert(!native.calls.includes("play"), "Missing READY callback is not permission to play or issue another seek");
+    await assert.rejects(adapter.close(), /seek-close-timeout/);
+    assert(!native.calls.includes("stop") && !native.calls.includes("close"));
+    completeSeek();
+    await tick();
+    assert.strictEqual(native.getState(), "NONE", "A late READY callback can finally release teardown");
+
+    native = fake();
+    native.seekTo = function (target, success, failure) {
+        if (native.getState() === "READY") { failure("PLAYER_ERROR_SEEK_FAILED"); }
+        else { completeSeek = success; }
+    };
     events = [];
-    adapter = av.create({ avplay: native, resumeSeekTimeout: 5, onEvent: function (event) { events.push(event); } });
+    adapter = av.create({ avplay: native, resumeSeekTimeout: 5, closeTimeout: 5,
+        onEvent: function (event) { events.push(event); } });
     await adapter.open("https://synthetic.invalid/stream", 6690000);
-    assert.strictEqual(adapter.snapshot().state, "playing", "A resume that never lands still plays rather than hanging");
+    assert.strictEqual(adapter.snapshot().state, "playing");
     await new Promise(function (done) { setTimeout(done, 30); });
-    assert(events.some(function (event) { return event.type === "resume-failed"; }), "A lost resume position must be reported");
-    adapter.close();
+    assert.strictEqual(adapter.snapshot().state, "error", "A missing PLAYING callback is a visible bounded failure");
+    assert(events.some(function (event) { return event.type === "error" && event.code === "avplay-resume"; }));
+    assert(!events.some(function (event) { return event.type === "resume-failed"; }),
+        "An unsettled native seek must not claim playback resumed from the start");
+    await assert.rejects(adapter.close(), /seek-close-timeout/);
+    completeSeek();
+    await tick();
+    assert.strictEqual(native.getState(), "NONE");
+
+    native = fake();
+    native.seekTo = function (target, success, failure) { failure("PLAYER_ERROR_SEEK_FAILED"); };
+    events = [];
+    adapter = av.create({ avplay: native, onEvent: function (event) { events.push(event); } });
+    await adapter.open("https://synthetic.invalid/acknowledged-resume-errors", 5000);
+    assert(events.some(function (event) { return event.type === "resume-failed"; }),
+        "Actual failed callbacks may retain the existing play-from-start fallback");
+    await adapter.close();
     // On direct play a 2018 TV held the page inside seekTo for up to ten seconds, then the seek
     // landed; a timeout armed before the call fired as soon as the page was free again.
     native = fake();

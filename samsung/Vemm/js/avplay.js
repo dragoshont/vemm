@@ -14,7 +14,7 @@
     ];
     var operations = ["avplay-open", "avplay-close", "avplay-prebuffer", "avplay-prepare", "avplay-prepare-timeout",
         "avplay-prepare-close-timeout", "avplay-resume", "avplay-play", "avplay-pause", "avplay-stop", "avplay-stream",
-        "avplay-seek", "avplay-seek-timeout", "avplay-tracks", "avplay-track-selection", "avplay-subtitles",
+        "avplay-seek", "avplay-seek-timeout", "avplay-seek-close-timeout", "avplay-tracks", "avplay-track-selection", "avplay-subtitles",
         "avplay-suspend", "avplay-restore"];
     function nativeErrorCode(value) {
         var name = typeof value === "string" ? value : value && typeof value.name === "string" ? value.name : "";
@@ -47,7 +47,7 @@
         var clock = null;
         var subtitleOutput = null;
         var shared = nativePlayer(avplay);
-        var nativeOwner = { close: close, prepare: null };
+        var nativeOwner = { close: close, prepare: null, seek: null };
         var closing = null;
         var buffering = false;
 
@@ -72,10 +72,15 @@
         }
         function requireState(allowed, operation) {
             if (!avplay) { throw new Error("Samsung AVPlay is not available in this runtime."); }
+            if (nativeOwner.seek) { throw new Error("A seek is already in progress. Wait before seeking again."); }
             if (allowed.indexOf(state) === -1) { throw new Error("Cannot " + operation + " while playback is " + state + "."); }
         }
         function cancelPending() {
             if (timer !== null) { clearTimeout(timer); timer = null; }
+            if (nativeOwner.seek && nativeOwner.seek.timer !== undefined) {
+                clearTimeout(nativeOwner.seek.timer);
+                nativeOwner.seek.timer = null;
+            }
             if (pending) { var reject = pending; pending = null; reject(new Error("Playback preparation was cancelled.")); }
         }
         function closeNative() {
@@ -102,7 +107,8 @@
             cancelPending();
             if (pendingSeek) { pendingSeek(new Error("Seek cancelled.")); }
             if (closing) { return closing.promise; }
-            if (shared.owner !== nativeOwner || !nativeOwner.prepare) { closeNative(); return; }
+            if (shared.owner !== nativeOwner || !nativeOwner.prepare && !nativeOwner.seek) { closeNative(); return; }
+            var waitingSeek = !!nativeOwner.seek;
             transition("closing");
             var resolveClose;
             var rejectClose;
@@ -113,20 +119,38 @@
                 if (closing !== ownClose) { return; }
                 ownClose.timer = null;
                 transition("error");
-                rejectClose(error("prepare-close-timeout"));
+                rejectClose(error(waitingSeek ? "seek-close-timeout" : "prepare-close-timeout"));
             }, options.closeTimeout || options.prepareTimeout || 25000);
             return promise;
         }
-        function prepared(owner) {
-            if (nativeOwner.prepare !== owner) { return false; }
-            nativeOwner.prepare = null;
+        function nativeSettled(owner, operation) {
+            if (nativeOwner[operation] !== owner) { return false; }
+            if (owner.timer !== undefined) { clearTimeout(owner.timer); owner.timer = null; }
+            nativeOwner[operation] = null;
             if (!closing) { return true; }
+            if (nativeOwner.prepare || nativeOwner.seek) { return false; }
             var ownClose = closing;
             closing = null;
             if (ownClose.timer !== null) { clearTimeout(ownClose.timer); }
             try { closeNative(); ownClose.resolve(); }
             catch (failure) { ownClose.reject(failure); }
             return false;
+        }
+        function seekNative(target, success, failure) {
+            if (nativeOwner.seek) { throw new Error("A seek is already in progress. Wait before seeking again."); }
+            var owner = {};
+            nativeOwner.seek = owner;
+            stopClock();
+            try {
+                avplay.seekTo(target, function () {
+                    if (nativeSettled(owner, "seek")) { success(); }
+                }, function (cause) {
+                    if (nativeSettled(owner, "seek")) { failure(cause); }
+                });
+            } catch (cause) {
+                if (nativeSettled(owner, "seek")) { failure(cause); }
+            }
+            return owner;
         }
         // AVPlay accepts buffering parameters only in IDLE: after open and before prepare. buffer is
         // { play, resume } in seconds, with playBytes for a play value under a second (see
@@ -170,7 +194,8 @@
             var reads = 0;
             clock = setInterval(function () {
                 reads += 1;
-                if (ownGeneration !== generation || state !== "playing" || reads > 75) { stopClock(); return; }
+                if (ownGeneration !== generation || state !== "playing" || nativeOwner.prepare || nativeOwner.seek ||
+                        reads > 75) { stopClock(); return; }
                 var now = 0;
                 try { now = Number(avplay.getCurrentTime()) || 0; } catch (failure) { stopClock(); return; }
                 if (last > 0 && now > last) { listener.oncurrentplaytime(now); return; }
@@ -259,6 +284,7 @@
                                 stopClock();
                                 var previous = position;
                                 position = Math.max(0, Math.round(time));
+                                if (nativeOwner.prepare || nativeOwner.seek) { return; }
                                 // Prepared at an offset, AVPlay reports no duration until it plays.
                                 if (!duration) {
                                     try { duration = Math.max(0, Number(avplay.getDuration()) || 0); } catch (failure) { duration = 0; }
@@ -297,8 +323,10 @@
                     ownPrepare = {};
                     nativeOwner.prepare = ownPrepare;
                     avplay.prepareAsync(function () {
-                        if (!prepared(ownPrepare)) { return; }
+                        if (!nativeSettled(ownPrepare, "prepare")) { return; }
                         if (ownGeneration !== generation || !pending) { return; }
+                        clearTimeout(timer);
+                        timer = null;
                         try {
                             duration = Math.max(0, Number(avplay.getDuration()) || 0);
                             transition("ready");
@@ -334,50 +362,74 @@
                                             pending = null;
                                             resolve();
                                         };
-                                        timer = setTimeout(function () { if (moved) { moved(); } }, 3000);
+                                        timer = setTimeout(function () {
+                                            if (!moved) { return; }
+                                            if (nativeOwner.seek) { failed("resume"); return; }
+                                            moved();
+                                        }, 3000);
                                     } else { pending = null; resolve(); }
                                 } catch (failure) { failed("play", failure); return; }
                                 if (!resumed) { seekWhilePlaying(); }
                             }
-                            // A READY-state seek is unreliable for HLS on Tizen: on a UE55MU6172 it never
-                            // called back. Retry the resume from PLAYING, which Samsung documents as safe.
+                            // Retry an acknowledged READY seek failure from PLAYING, never an unsettled seek.
                             function seekWhilePlaying() {
                                 var done = false;
-                                function lost() {
+                                function lost(timedOut) {
                                     if (done || ownGeneration !== generation) { return; }
                                     done = true;
-                                    notify("resume-failed", offset);
+                                    if (!timedOut) { notify("resume-failed", offset); return; }
+                                    if (pending) { failed("resume"); }
+                                    else {
+                                        var failure = error("resume");
+                                        generation += 1;
+                                        transition("error");
+                                        notify("error", failure.message, failure.nativeCode, failure.code);
+                                    }
                                 }
                                 var guard = null;
                                 try {
-                                    avplay.seekTo(offset, function () {
+                                    var ownResumeSeek = seekNative(offset, function () {
+                                        clearTimeout(guard);
                                         if (done || ownGeneration !== generation) { return; }
                                         done = true;
-                                        clearTimeout(guard);
                                         position = offset;
                                         notify("time");
-                                    }, function () { clearTimeout(guard); lost(); });
-                                } catch (failure) { lost(); return; }
+                                        watchClock();
+                                    }, function () {
+                                        clearTimeout(guard);
+                                        lost(false);
+                                        if (ownGeneration === generation) { watchClock(); }
+                                    });
+                                } catch (failure) { lost(false); return; }
                                 // Counted from the call's return: the native seek may block until it lands.
-                                if (!done) { guard = setTimeout(lost, resumeWait); }
+                                if (!done) {
+                                    guard = setTimeout(function () { lost(true); }, resumeWait);
+                                    ownResumeSeek.timer = guard;
+                                }
                             }
                             if (offset > 0) {
                                 var readySettled = false;
-                                var readyGuard = null;
                                 var settleReady = function (resumed, cause) {
                                     if (readySettled) { return; }
                                     readySettled = true;
-                                    clearTimeout(readyGuard);
+                                    clearTimeout(timer);
+                                    timer = null;
                                     play(resumed, cause);
                                 };
                                 try {
-                                    avplay.seekTo(offset, function () { settleReady(true); }, function (cause) { settleReady(false, cause); });
+                                    seekNative(offset, function () { settleReady(true); }, function (cause) { settleReady(false, cause); });
                                 } catch (failure) { settleReady(false, failure); }
-                                if (!readySettled) { readyGuard = setTimeout(function () { settleReady(false); }, resumeWait); }
+                                if (!readySettled) {
+                                    timer = setTimeout(function () {
+                                        if (readySettled) { return; }
+                                        readySettled = true;
+                                        failed("resume");
+                                    }, resumeWait);
+                                }
                             } else { play(true); }
                         } catch (failure) { failed("prepare", failure); }
                     }, function (cause) {
-                        if (prepared(ownPrepare)) { failed("prepare", cause); }
+                        if (nativeSettled(ownPrepare, "prepare")) { failed("prepare", cause); }
                     });
                 } catch (failure) {
                     if (nativeOwner.prepare === ownPrepare) { nativeOwner.prepare = null; }
@@ -389,7 +441,7 @@
             try { requireState(["playing", "paused", "ready"], "seek"); }
             catch (failure) { return Promise.reject(failure); }
             if (typeof target !== "number" || !isFinite(target)) { return Promise.reject(new Error("Invalid seek position.")); }
-            if (pendingSeek) { return Promise.reject(new Error("A seek is already in progress. Wait before seeking again.")); }
+            if (pendingSeek || nativeOwner.seek) { return Promise.reject(new Error("A seek is already in progress. Wait before seeking again.")); }
             var ownGeneration = generation;
             target = Math.max(0, Math.min(duration || target, Math.round(target)));
             return new Promise(function (resolve, reject) {
@@ -397,6 +449,7 @@
                 var timeout = null;
                 function finish(failure, landed) {
                     if (settled) { return; }
+                    // Promise cancellation or timeout does not settle a dispatched native seek.
                     settled = true;
                     clearTimeout(timeout);
                     pendingSeek = null;
@@ -408,7 +461,7 @@
                     if (settled) { return; }
                     if (ownGeneration !== generation) { finish(new Error("Seek cancelled.")); return; }
                     try {
-                        avplay.seekTo(target, function () {
+                        seekNative(target, function () {
                             if (settled) { return; }
                             if (ownGeneration !== generation) { finish(new Error("Seek cancelled.")); return; }
                             try {
@@ -416,8 +469,13 @@
                                 finish(null, position);
                                 notify("time");
                             } catch (failure) { finish(error("seek", failure)); }
-                        }, function (cause) { finish(error("seek", cause)); });
-                    } catch (failure) { finish(error("seek", failure)); return; }
+                        }, function (cause) {
+                            finish(error("seek", cause));
+                        });
+                    } catch (failure) {
+                        finish(error("seek", failure));
+                        return;
+                    }
                     // Counted from the call's return, so time the page spent blocked in it is not a timeout.
                     if (!settled) { timeout = setTimeout(function () { finish(error("seek-timeout")); }, options.seekTimeout || 10000); }
                 });

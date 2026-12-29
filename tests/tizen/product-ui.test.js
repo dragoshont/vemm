@@ -15,7 +15,7 @@ var movie = {
         ] }] }]
 };
 var onDeck = Object.assign({}, movie, { ratingKey: "99", type: "episode", title: "Next episode", viewOffset: 20000 });
-async function run() {
+async function run(seekBackCase) {
     var dom = new JSDOM(fs.readFileSync(path.join(app, "index.html"), "utf8"), {
         url: "https://app.synthetic.invalid", runScripts: "outside-only"
     });
@@ -185,10 +185,68 @@ async function run() {
         for (var i = 0; i < 30; i += 1) { await Promise.resolve(); }
         await new Promise(function (resolve) { window.setTimeout(resolve, 0); });
     }
+    async function seekBackJourney(mode) {
+        window.document.querySelector(".media-card").click(); await settle();
+        clickPlay(); await settle();
+        position = 50000;
+        listener.oncurrentplaytime(position); await settle();
+        var pendingNativeSeek = null;
+        var seekCalls = 0;
+        window.webapis.avplay.seekTo = function (time, success, failure) {
+            seekCalls += 1;
+            pendingNativeSeek = {
+                success: function () { pendingNativeSeek = null; position = time; success(); },
+                failure: function () { pendingNativeSeek = null; failure("PLAYER_ERROR_SEEK_FAILED"); }
+            };
+        };
+        if (mode !== "no-seek") {
+            Array.from(window.document.querySelectorAll(".playback-controls button")).find(function (node) {
+                return /^Forward [0-9]+ seconds$/.test(node.textContent);
+            }).click();
+            sendPendingSeek();
+            if (mode !== "before-dispatch") {
+                await settle();
+                assert(pendingNativeSeek, "The composed product must have an actual outstanding native seek");
+            }
+        }
+        if (mode === "pause-before-settlement") {
+            var beforePause = nativeCalls.filter(function (call) { return call === "pause"; }).length;
+            click("Pause / Play"); await settle();
+            assert.strictEqual(nativeCalls.filter(function (call) { return call === "pause"; }).length, beforePause,
+                "Viewer pause remains queued without calling native AVPlay over the seek");
+            pendingNativeSeek.success(); await settle();
+            assert.strictEqual(state, "PAUSED", "The queued pause applies after real seek settlement");
+        }
+        var beforeBack = nativeCalls.length;
+        function back() {
+            window.document.dispatchEvent(new window.KeyboardEvent("keydown", { keyCode: 10009, bubbles: true }));
+        }
+        Array.from(window.document.querySelectorAll(".playback-controls button")).find(function (node) {
+            return node.textContent === "Pause / Play";
+        }).focus();
+        back(); await settle();
+        if (pendingNativeSeek) {
+            back(); await settle();
+            assert(!nativeCalls.slice(beforeBack).some(function (call) { return call === "stop" || call === "close"; }),
+                "Seek then Back twice cannot stop/close before the native seek callback");
+            assert(!window.document.querySelector(".synopsis"), "Detail is not restored before native ownership is safe");
+            pendingNativeSeek[mode === "native-error" ? "failure" : "success"]();
+            await settle();
+        }
+        assert(window.document.querySelector(".synopsis"), "Native cleanup restores details after seek settlement");
+        assert.strictEqual(state, "NONE");
+        back(); await settle();
+        assert(window.document.querySelector(".screen-home"), "The next Back remains navigable after seek cleanup");
+        assert.strictEqual(seekCalls, mode === "no-seek" || mode === "before-dispatch" ? 0 : 1);
+    }
     try {
         window.document.querySelector('input[name="server"]').value = "https://pms.synthetic.invalid";
         click("Connect");
         await settle();
+        if (seekBackCase) { await seekBackJourney(seekBackCase); return; }
+        for (var seekBackControl of ["no-seek", "before-dispatch", "native-success", "native-error", "pause-before-settlement"]) {
+            await run(seekBackControl);
+        }
         assert.strictEqual(window.document.querySelectorAll(".media-card").length, 1);
         assert.strictEqual(nativeCalls.length, 0, "Home must not start playback");
         assert(window.document.querySelector('.home-navigation button[aria-current="page"]'),

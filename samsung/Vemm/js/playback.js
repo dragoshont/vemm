@@ -289,6 +289,7 @@
         var prebuffer = true;
         var preparing = null;
         var stopPromise = null;
+        var seekGeneration = 0;
 
         function report(state) {
             if (!started) { return Promise.resolve(); }
@@ -325,6 +326,7 @@
         function stop() {
             if (closed || stopping) { return stopPromise || reportChain; }
             stopping = true;
+            seekGeneration += 1;
             nativeSubtitlesEnabled = false;
             if (interval !== null) { clearInterval(interval); interval = null; }
             var stopped = report("stopped");
@@ -368,6 +370,12 @@
         // hold: prepare without playing (see prepare()).
         function negotiate(hold) {
             if (closed || stopping) { throw new Error("Playback was cancelled."); }
+            if (!selection.direct && selection.kind === "video" && selection.query.protocol === "hls" &&
+                    Number(settings.profile && settings.profile.tizen) === 3 && Number(settings.offset) > 0) {
+                // Start HLS at zero so the standard resume seek applies the offset once.
+                prebuffer = false;
+                selection.query.offset = 0;
+            }
             var asked = selection.direct ? directQuery(selection.query) : selection.query;
             return client.request("/" + selection.kind + "/:/transcode/universal/decision", "GET", asked).catch(function (error) {
                 if (error && error.status === 400) {
@@ -504,9 +512,13 @@
             pause: function () { adapter.pause(); return report("paused"); },
             play: function () { adapter.play(); return report("playing"); },
             seek: function (position) {
+                if (closed || stopping) { return Promise.reject(new Error("Playback was cancelled.")); }
+                var generation = ++seekGeneration;
                 return converted(position).then(function (ready) {
+                    if (closed || stopping || generation !== seekGeneration) { throw new Error("Playback was cancelled."); }
                     return ready ? adapter.seek(position) : reopen(position);
                 }).then(function (landed) {
+                    if (closed || stopping || generation !== seekGeneration) { throw new Error("Playback was cancelled."); }
                     report(adapter.snapshot().state === "paused" ? "paused" : "playing");
                     return landed;
                 });

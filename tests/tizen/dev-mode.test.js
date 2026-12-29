@@ -42,6 +42,8 @@ dev.record(storage, { event: "status-error", code: "avplay-prepare-close-timeout
 assert.deepStrictEqual(dev.list(storage)[2], { at: 2100, event: "status-error",
     code: "avplay-prepare-close-timeout", reason: "InvalidStateError" },
     "Bounded native cleanup and exact WebAPI codes remain useful without storing raw native records");
+dev.record(storage, { event: "status-error", code: "avplay-seek-close-timeout", message: privateText }, 2200);
+assert.deepStrictEqual(dev.list(storage)[3], { at: 2200, event: "status-error", code: "avplay-seek-close-timeout" });
 for (var i = 0; i < 80; i += 1) {
     dev.record(storage, { event: "unhandled-rejection", code: "avplay-track-selection", status: 599,
         scope: "account", reason: "PLAYER_ERROR_NOT_SUPPORTED_FORMAT" }, 3000 + i);
