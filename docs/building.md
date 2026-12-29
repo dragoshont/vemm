@@ -67,9 +67,25 @@ not executable dependencies. Review actual archive entries and preserve matching
 complete-source availability under GPL section 6(d).
 
 `.github/workflows/samsung.yml` runs host/source checks for all PR/main changes.
-Its SDK/signing job is restricted to an explicit `vX.Y.Z` tag. It preserves
-the Vemm local-author publication handoff when a release already exists;
-ordinary CI artifacts are not signed production updates. Release identity and
+Its SDK/signing job accepts an explicit `vX.Y.Z` tag or a manual `sign_version`
+input. Both routes produce artifacts only; they do not publish a release.
+The permanent CI author is held in the write-only repository Actions secrets
+`VEMM_AUTHOR_P12_B64` and `VEMM_AUTHOR_PW`. They are not a recoverable backup.
+The signing step supplies private inputs through runner-local standard input,
+not environment variables or process arguments. The small Java adapter calls
+the installed SDK's own generator/signer entry points with in-memory inputs;
+it does not implement signatures or edit protected profile XML. Private SDK
+diagnostic sinks are disabled and private material is removed with its temporary
+directory. Release signing is refused outside Actions.
+
+Dispatch the existing Samsung Tizen workflow on the exact reviewed source ref
+with `sign_version: 0.3.2`; verify the resulting author, generic distributor,
+all product bytes and signatures before publication. Download the matching
+complete-source archive from the same run and retain its actual commit identity.
+Repeat dispatches must retain the same author fingerprint. Recovery requires
+both the encrypted author container and its passphrase from an independently
+verified secure backup; do not rotate the identity just because an input is
+temporarily unavailable. Release identity and
 post-publication checks are in [the transition contract](samsung-project-transition.md).
 
 ## Public WGT: retained author and SDK-generic distributor

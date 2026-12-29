@@ -6,9 +6,9 @@ name: Samsung Tizen
 # against fakes. WHAT IT DOES NOT MEAN: that the app installs, that
 # AVPlay plays anything, or that any Samsung model is supported. Those claims need observed TV
 # evidence (docs/samsung-upstream-readiness.md). No Rust, no ARM build, no LG artifact is touched.
-# Only an explicit vX.Y.Z tag invokes the wgt job, SDK installation and signing.
+# An explicit vX.Y.Z tag or sign-only dispatch invokes the SDK signing job.
 # It signs Vemm-VERSION.wgt with the Vemm release author certificate (secrets
-# VEMM_AUTHOR_P12_B64, VEMM_AUTHOR_PW) and publishes the release.
+# VEMM_AUTHOR_P12_B64, VEMM_AUTHOR_PW). Publication follows artifact verification.
 
 on:
   push:
@@ -17,6 +17,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      sign_version:
+        description: 'Sign-only version (empty runs host checks only)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -41,12 +46,12 @@ jobs:
         run: python3 samsung/source_bundle.py --output "$RUNNER_TEMP/samsung-source"
 
   wgt:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_version != '')
     needs: host
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write
+      contents: read
     env:
       TIZEN_VERSION: '6.1'
     steps:
@@ -72,68 +77,28 @@ jobs:
       - name: Choose version and signing certificate
         id: plan
         env:
-          AUTHOR_P12_B64: ${{ secrets.VEMM_AUTHOR_P12_B64 }}
-          AUTHOR_PW: ${{ secrets.VEMM_AUTHOR_PW }}
-          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.sign_version }}
         run: |
-          echo "skip=0" >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             version="${GITHUB_REF#refs/tags/v}"
-            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad tag $GITHUB_REF"; exit 1; }
-            if [ -z "$AUTHOR_P12_B64" ] || [ -z "$AUTHOR_PW" ]; then
-              # samsung/release.py signs with the private release certificate on the
-              # maintainer's machine and creates this tag together with its release.
-              if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-                echo "::notice::v$version was published by samsung/release.py; no CI signing secrets, nothing to rebuild."
-                echo "skip=1" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-              echo "::error::release secrets VEMM_AUTHOR_P12_B64 / VEMM_AUTHOR_PW are not set"; exit 1
-            fi
-            umask 077
-            echo "$AUTHOR_P12_B64" | base64 -d > "$RUNNER_TEMP/author.p12"
-            echo "VEMM_AUTHOR_P12=$RUNNER_TEMP/author.p12" >> "$GITHUB_ENV"
-            echo "VEMM_AUTHOR_PW=$AUTHOR_PW" >> "$GITHUB_ENV"
-            echo "publish=1" >> "$GITHUB_OUTPUT"
           else
-            # Test build: signed with a throwaway author certificate, so it cannot update a
-            # release install on the TV (delete only an owned test install first).
-            version="0.0.$GITHUB_RUN_NUMBER"
-            echo "publish=0" >> "$GITHUB_OUTPUT"
+            version="$INPUT_VERSION"
           fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid signing version"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Install pinned test dependencies
-        if: steps.plan.outputs.skip != '1'
-        run: npm ci --prefix tests/tizen --no-audit --no-fund
-      - name: Build and sign
-        if: steps.plan.outputs.skip != '1'
-        run: python3 samsung/build.py "${{ steps.plan.outputs.version }}"
+      - name: Sign exact normal staged payload with installed SDK
+        shell: bash
+        run: |
+          python3 tools/tizen/ci-sign.py '${{ steps.plan.outputs.version }}' <<'VEMM_SIGNING_INPUT'
+          ${{ secrets.VEMM_AUTHOR_P12_B64 }}
+          ${{ secrets.VEMM_AUTHOR_PW }}
+          VEMM_SIGNING_INPUT
       - name: Archive matching complete source
-        if: steps.plan.outputs.skip != '1'
         run: python3 samsung/source_bundle.py --output samsung/dist
-      - name: Remove signing material
-        if: always()
-        run: rm -f "$RUNNER_TEMP/author.p12"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: steps.plan.outputs.skip != '1'
         with:
           name: Vemm-${{ steps.plan.outputs.version }}
           path: |
             samsung/dist/Vemm-${{ steps.plan.outputs.version }}.wgt*
             samsung/dist/Vemm-source-*.zip*
           if-no-files-found: error
-      - name: Publish release
-        if: steps.plan.outputs.publish == '1' && steps.plan.outputs.skip != '1'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.plan.outputs.version }}
-        run: |
-          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release v$VERSION already exists (published by samsung/release.py); leaving it."
-            exit 0
-          fi
-          gh release create "v$VERSION" samsung/dist/Vemm-$VERSION.wgt samsung/dist/Vemm-$VERSION.wgt.sha256 \
-            samsung/dist/Vemm-source-*.zip samsung/dist/Vemm-source-*.zip.sha256 \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "Vemm for Samsung $VERSION" \
-            --notes "Install with the tizen-tv-builder toolkit: https://github.com/dragoshont/vemm/blob/main/docs/install-samsung.md"

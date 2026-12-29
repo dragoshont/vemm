@@ -1,5 +1,8 @@
 "use strict";
 var assert = require("assert");
+var fs = require("fs");
+var path = require("path");
+var vm = require("vm");
 var playback = require("../../samsung/Vemm/js/playback.js");
 var item = {
     ratingKey: "10", duration: 100000, viewOffset: 5000,
@@ -41,7 +44,275 @@ function rig() {
     };
     return { calls: calls, adapter: adapter, client: client };
 }
+async function retiredConvertedSeeks() {
+    async function settle() { for (var tick = 0; tick < 20; tick += 1) { await Promise.resolve(); } }
+    function outcome(promise) {
+        return promise.then(function (landed) { return { landed: landed }; }, function (error) { return { error: error }; });
+    }
+    for (var scenario of [
+        { stop: "complete", range: "outside" },
+        { stop: "complete", range: "inside" },
+        { stop: "complete", range: "refused" },
+        { stop: "closing", range: "outside" },
+        { stop: "readback", range: "outside" },
+        { stop: "failed", range: "outside" }
+    ]) {
+        var test = rig();
+        var request = test.client.request;
+        var close = test.adapter.close;
+        var releaseRange, rejectRange, releaseClose, releaseReadback;
+        var closeFailure = new Error("Synthetic close refusal");
+        test.client.request = function (path, method, query) {
+            if (path.indexOf("/transcode/sessions/") !== 0) { return request(path, method, query); }
+            return new Promise(function (resolve, reject) { releaseRange = resolve; rejectRange = reject; });
+        };
+        test.adapter.seek = function (target) { test.calls.push(["seek", target]); return Promise.resolve(target); };
+        if (scenario.stop === "closing") {
+            test.adapter.close = function () {
+                return new Promise(function (resolve) { releaseClose = function () { close(); resolve(); }; });
+            };
+        } else if (scenario.stop === "failed") {
+            test.adapter.close = function () { return Promise.reject(closeFailure); };
+        } else if (scenario.stop === "readback") {
+            test.client.getMetadata = function () {
+                test.calls.push(["readback"]);
+                return new Promise(function (resolve) { releaseReadback = function () { resolve(item); }; });
+            };
+        }
+        var session = playback.create({ client: test.client, adapter: test.adapter, item: item });
+        var stopping;
+        try {
+            await session.start();
+            var seeking = outcome(session.seek(60000));
+            await settle();
+            assert(releaseRange, "The converted-range read must be outstanding before Stop");
+            stopping = outcome(session.stop());
+            await settle();
+            if (scenario.stop === "closing") { assert(releaseClose, "Native cleanup is still pending"); }
+            if (scenario.stop === "readback") { assert(releaseReadback, "Stopped metadata read-back is still pending"); }
+            if (scenario.stop === "failed") { assert.strictEqual((await stopping).error, closeFailure); }
+            var workBefore = test.calls.filter(function (call) { return call[0] === "open" || call[0] === "seek"; }).length;
+            if (scenario.range === "refused") { rejectRange(new Error("Synthetic range refusal")); }
+            else { releaseRange({ TranscodeSession: [{ minOffsetAvailable: 0,
+                maxOffsetAvailable: scenario.range === "inside" ? 100 : 10 }] }); }
+            var result = await seeking;
+            assert(result.error && /Playback was cancelled\./.test(result.error.message),
+                "A late " + scenario.range + " response rejects the retired seek during " + scenario.stop + " Stop");
+            assert.strictEqual(test.calls.filter(function (call) { return call[0] === "open" || call[0] === "seek"; }).length,
+                workBefore, "Retired range responses perform no native seek or reopen");
+            if (scenario.stop === "failed") {
+                test.adapter.close = close;
+                test.client.request = request;
+                assert.strictEqual(await session.seek(70000), 70000, "A new current seek can run after explicit cleanup refusal");
+            }
+        } finally {
+            if (releaseClose) { releaseClose(); }
+            if (releaseReadback) { releaseReadback(); }
+            if (stopping) { await stopping; }
+            test.adapter.close = close;
+            await session.stop();
+        }
+    }
+
+    var current = rig();
+    var currentRequest = current.client.request;
+    var ranges = [];
+    current.client.request = function (path, method, query) {
+        if (path.indexOf("/transcode/sessions/") !== 0) { return currentRequest(path, method, query); }
+        return new Promise(function (resolve) { ranges.push(resolve); });
+    };
+    current.adapter.seek = function (target) { current.calls.push(["seek", target]); return Promise.resolve(target); };
+    var currentSession = playback.create({ client: current.client, adapter: current.adapter, item: item });
+    try {
+        await currentSession.start();
+        var older = outcome(currentSession.seek(60000));
+        var newer = currentSession.seek(70000);
+        await settle();
+        assert.strictEqual(ranges.length, 2);
+        ranges[1]({ TranscodeSession: [{ minOffsetAvailable: 0, maxOffsetAvailable: 100 }] });
+        assert.strictEqual(await newer, 70000, "The current seek still lands normally");
+        ranges[0]({ TranscodeSession: [{ minOffsetAvailable: 0, maxOffsetAvailable: 10 }] });
+        assert((await older).error, "A superseded range response cannot reopen an earlier target");
+        assert.strictEqual(current.calls.filter(function (call) { return call[0] === "open"; }).length, 1);
+        assert.deepStrictEqual(current.calls.filter(function (call) { return call[0] === "seek"; }), [["seek", 70000]]);
+    } finally { await currentSession.stop(); }
+
+    for (var outside of [false, true]) {
+        var pending = rig();
+        var pendingRequest = pending.client.request;
+        var pendingOpen = pending.adapter.open;
+        var releaseNative;
+        var opens = 0;
+        pending.client.request = function (path, method, query) {
+            return path.indexOf("/transcode/sessions/") === 0 ?
+                Promise.resolve({ TranscodeSession: [{ minOffsetAvailable: 0, maxOffsetAvailable: outside ? 10 : 100 }] }) :
+                pendingRequest(path, method, query);
+        };
+        pending.adapter.seek = function () { return new Promise(function (resolve) { releaseNative = resolve; }); };
+        pending.adapter.open = function (url, offset, paused, buffer, mode) {
+            var opened = pendingOpen(url, offset, paused, buffer, mode);
+            opens += 1;
+            return opens === 1 ? opened : opened.then(function () {
+                return new Promise(function (resolve) { releaseNative = resolve; });
+            });
+        };
+        var pendingSession = playback.create({ client: pending.client, adapter: pending.adapter, item: item });
+        try {
+            await pendingSession.start();
+            var completion = outcome(pendingSession.seek(60000));
+            await settle();
+            assert(releaseNative, "The current native seek/reopen has begun");
+            await pendingSession.stop();
+            var timelines = pending.calls.filter(function (call) { return call[0] === "timeline"; }).length;
+            releaseNative(60000);
+            assert((await completion).error, "A native completion after Stop rejects instead of succeeding");
+            await settle();
+            assert.strictEqual(pending.calls.filter(function (call) { return call[0] === "timeline"; }).length, timelines,
+                "A retired seek/reopen completion cannot report playback after the final stopped timeline");
+        } finally { await pendingSession.stop(); }
+    }
+}
+async function legacyHlsPreparation() {
+    var fixture = { require: require };
+    var nativeSource = fs.readFileSync(path.join(__dirname, "avplay.test.js"), "utf8");
+    vm.runInNewContext(nativeSource.slice(0, nativeSource.search(/^async function run\(\)/m)), fixture);
+    var av = require("../../samsung/Vemm/js/avplay.js");
+    var capabilities = require("../../samsung/Vemm/js/capabilities.js");
+    var preloads = require("../../samsung/Vemm/js/preload.js");
+    async function settle() { for (var tick = 0; tick < 30; tick += 1) { await Promise.resolve(); } }
+    function outcome(work) {
+        return work.then(function () { return { ok: true }; }, function (error) { return { error: error }; });
+    }
+    function setup(scenario) {
+        var native = fixture.fake();
+        var test = rig();
+        var prepares = [], seeks = [], decisions = [], opens = [];
+        var prepareNow = native.prepareAsync;
+        var seekNow = native.seekTo;
+        var preparePending = false, seekPending = false;
+        ["getState", "getDuration", "getCurrentTime", "play", "pause", "stop", "close", "setSilentSubtitle"].forEach(function (name) {
+            var call = native[name];
+            native[name] = function () {
+                assert(!preparePending && !seekPending, name + " cannot run before the actual prepare/seek callback");
+                return call.apply(native, arguments);
+            };
+        });
+        native.setStreamingProperty = function (name, value) { native.calls.push(name + "=" + value); };
+        native.prepareAsync = function (success, failure) {
+            preparePending = true;
+            prepares.push(function () { preparePending = false; prepareNow(success); });
+        };
+        native.seekTo = function (target, success, failure) {
+            seekPending = true;
+            seeks.push({ target: target, complete: function () { seekPending = false; seekNow(target, success); } });
+        };
+        var request = test.client.request;
+        test.client.request = function (route, method, query) {
+            decisions.push({ offset: query.offset, protocol: query.protocol });
+            return scenario.direct ? Promise.resolve({ generalDecisionCode: 1001,
+                Metadata: [{ Media: [{ Part: [{ decision: "directplay" }] }] }] }) : request(route, method, query);
+        };
+        var settings = { offset: scenario.offset, quality: scenario.direct || scenario.declined ? "original" : "720",
+            profile: scenario.tizen ? capabilities.detect({ userAgent: "SMART-TV; Tizen " + scenario.tizen }) : null };
+        var adapter = av.create({ avplay: native });
+        var open = adapter.open;
+        adapter.open = function (url, offset, paused, buffer, mode) {
+            opens.push({ offset: offset, prebuffer: mode.prebuffer, hold: mode.hold });
+            return open(url, offset, paused, buffer, mode);
+        };
+        return { native: native, adapter: adapter, client: test.client, calls: test.calls, prepares: prepares, seeks: seeks,
+            decisions: decisions, opens: opens, settings: settings,
+            session: playback.create({ client: test.client, adapter: adapter, item: item, settings: settings }) };
+    }
+    for (var scenario of [
+        { tizen: "3.0", offset: 45013, standard: true, preload: true },
+        { tizen: "3.0", offset: 45013, standard: true, declined: true },
+        { tizen: "5.0", offset: 45013 },
+        { tizen: "9.0", offset: 45013 },
+        { tizen: "10.0", offset: 45013 },
+        { tizen: "3.0", offset: 0 },
+        { offset: 45013 },
+        { tizen: "3.0", offset: 45013, direct: true }
+    ]) {
+        var test = setup(scenario);
+        var preload = preloads.create({ delay: 1 });
+        var prepared, started;
+        try {
+            if (scenario.preload) {
+                preload.arm(function () {
+                    var preparation = test.session.prepare();
+                    prepared = outcome(preparation);
+                    return { key: "synthetic:45013", ready: preparation, discard: test.session.stop, session: test.session };
+                });
+                await new Promise(function (resolve) { setTimeout(resolve, 10); });
+                assert.strictEqual(preload.take("synthetic:45013").session, test.session, "Manual Play takes the focused preload");
+            } else { prepared = outcome(test.session.prepare()); }
+            await settle();
+            assert.strictEqual(test.prepares.length, 1, "Preparation is one genuine asynchronous native request");
+            assert.strictEqual(test.opens[0].prebuffer, !scenario.standard, "Only the known legacy nonzero HLS path omits PREBUFFER");
+            assert.strictEqual(test.decisions[test.decisions.length - 1].offset, scenario.standard ? 0 : Math.floor(scenario.offset / 1000),
+                "Standard preparation converts from zero and leaves the millisecond target to the native seek");
+            assert.strictEqual(test.opens[0].offset, scenario.offset);
+            assert.strictEqual(test.opens[0].hold, true);
+            assert.strictEqual(test.seeks.length, 0, "No seek before the actual prepare callback");
+            assert(!test.native.calls.includes("play"), "A focused preload does not play");
+            started = outcome(test.session.start());
+            test.prepares.shift()();
+            await settle();
+            if (scenario.offset) {
+                assert.strictEqual(test.seeks[0].target, scenario.offset, "Exactly one sequential seek receives the original millisecond offset");
+                assert(!test.native.calls.includes("play"), "Handoff still waits for the actual READY seek callback");
+                test.seeks.shift().complete();
+            }
+            assert((await prepared).ok && (await started).ok);
+            assert.strictEqual(test.native.calls.filter(function (call) { return call === "open"; }).length, 1);
+            assert.strictEqual(test.native.calls.filter(function (call) { return call === "play"; }).length, 1,
+                "Manual Play uses the prepared owner rather than creating a second producer");
+            assert.strictEqual(test.native.calls.some(function (call) { return /^PREBUFFER_MODE=/.test(call); }),
+                !scenario.standard && scenario.offset > 0);
+            assert.strictEqual(test.session.snapshot().position, scenario.offset);
+        } finally {
+            var closing = outcome(test.session.stop());
+            test.prepares.splice(0).forEach(function (complete) { complete(); });
+            test.seeks.splice(0).forEach(function (seek) { seek.complete(); });
+            await closing;
+            await preload.cancel();
+        }
+    }
+    for (var phase of ["prepare", "seek"]) {
+        var test = setup({ tizen: "3.0", offset: 45013 });
+        var ready = outcome(test.session.prepare());
+        try {
+            await settle();
+            if (phase === "seek") { test.prepares.shift()(); await settle(); }
+            var closing = outcome(test.session.stop());
+            var next = playback.create({ client: test.client, adapter: av.create({ avplay: test.native }),
+                item: item, settings: test.settings });
+            var replacement = outcome(next.start());
+            await settle();
+            assert.strictEqual(test.native.calls.filter(function (call) { return call === "open"; }).length, 1,
+                "A cancelled " + phase + " retains ownership and blocks native reentry");
+            assert(!test.native.calls.includes("stop") && !test.native.calls.includes("close") && !test.native.calls.includes("play"));
+            if (phase === "prepare") { test.prepares.shift()(); } else { test.seeks.shift().complete(); }
+            await closing;
+            assert((await ready).error, "Discarded preparation rejects, not a successful handoff");
+            await settle();
+            test.prepares.shift()();
+            await settle();
+            test.seeks.shift().complete();
+            assert((await replacement).ok);
+            assert.strictEqual(test.native.calls.filter(function (call) { return call === "play"; }).length, 1);
+            await next.stop();
+        } finally {
+            test.prepares.splice(0).forEach(function (complete) { complete(); });
+            test.seeks.splice(0).forEach(function (seek) { seek.complete(); });
+            await test.session.stop();
+        }
+    }
+}
 async function run() {
+    await legacyHlsPreparation();
+    await retiredConvertedSeeks();
     var plan = playback.plan(item, { offset: 5000 });
     assert.strictEqual(plan.direct, false, "Unknown capabilities must not guess direct play");
     assert.strictEqual(plan.query.directPlay, 0);

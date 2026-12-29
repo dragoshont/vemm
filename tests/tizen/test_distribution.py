@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -24,6 +25,23 @@ source = load("samsung_source", ROOT / "samsung/source_bundle.py")
 
 
 class DistributionTests(unittest.TestCase):
+    def test_ci_signing_refuses_local_execution_without_reading_private_input(self):
+        environment = dict(os.environ)
+        environment.pop("GITHUB_ACTIONS", None)
+        result = subprocess.run(
+            ["python3", str(ROOT / "tools/tizen/ci-sign.py"), "0.3.2"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, env=environment)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("restricted to GitHub Actions", result.stderr)
+
+    def test_ci_signing_rejects_missing_input_without_printing_it(self):
+        result = subprocess.run(
+            ["python3", str(ROOT / "tools/tizen/ci-sign.py"), "0.3.2"],
+            input="\n\n", capture_output=True, text=True,
+            env=dict(os.environ, GITHUB_ACTIONS="true"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Two signing inputs are required", result.stderr)
+
     def test_staged_identity_and_notices(self):
         with tempfile.TemporaryDirectory() as tmp:
             app = Path(tmp) / "app"

@@ -15,7 +15,7 @@
         "no-data", "no-media", "unsupported", "redirect", "response-limit", "cancel-failed",
         "avplay-open", "avplay-close", "avplay-prebuffer", "avplay-prepare", "avplay-prepare-timeout", "avplay-prepare-close-timeout",
         "avplay-resume", "avplay-play", "avplay-pause", "avplay-stop", "avplay-stream", "avplay-seek",
-        "avplay-seek-timeout", "avplay-tracks", "avplay-track-selection", "avplay-subtitles",
+        "avplay-seek-timeout", "avplay-seek-close-timeout", "avplay-tracks", "avplay-track-selection", "avplay-subtitles",
         "avplay-suspend", "avplay-restore"];
     var reasons = ["PLAYER_ERROR_CONNECTION_FAILED", "PLAYER_ERROR_NOT_SUPPORTED_FILE",
         "PLAYER_ERROR_NOT_SUPPORTED_FORMAT", "PLAYER_ERROR_INVALID_STATE", "PLAYER_ERROR_INVALID_OPERATION",

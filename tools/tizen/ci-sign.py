@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Sign only in Actions using the installed SDK and secrets supplied on stdin."""
+import argparse
+import base64
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def sdk_tools(sdk):
+    java = sdk / "jdk/bin/java"
+    javac = sdk / "jdk/bin/javac"
+    if sys.platform == "darwin":
+        java = sdk / "jdk/Contents/Home/bin/java"
+        javac = sdk / "jdk/Contents/Home/bin/javac"
+    return java, javac
+
+
+def compile_adapter(sdk, classes):
+    java, javac = sdk_tools(sdk)
+    classpath = os.pathsep.join((
+        str(sdk / "tools/certificate-generator/KeyCertGeneratorApi.jar"),
+        str(sdk / "tools/ide/lib-ncli/*"),
+        str(classes),
+    ))
+    subprocess.run([str(javac), "-cp", classpath, "-d", str(classes),
+                    str(ROOT / "tools/tizen/VemmSdkSigning.java")], check=True)
+    return java, classpath
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version")
+    parser.add_argument("--sdk", type=Path, default=Path.home() / "tizen-studio")
+    parser.add_argument("--output", type=Path, default=ROOT / "samsung/dist")
+    args = parser.parse_args()
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        parser.error("Release signing is restricted to GitHub Actions")
+    encoded = sys.stdin.readline().strip()
+    password = sys.stdin.readline().strip()
+    if not encoded or len(password) < 24:
+        parser.error("Two signing inputs are required on standard input")
+    os.umask(0o077)
+    spec = importlib.util.spec_from_file_location("vemm_build", ROOT / "samsung/build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    with tempfile.TemporaryDirectory(prefix="vemm-ci-sign-") as directory:
+        work = Path(directory)
+        p12 = work / "author.p12"
+        p12.write_bytes(base64.b64decode(encoded, validate=True))
+        stage = work / "app"
+        build.stage(stage, args.version)
+        expected = {p.relative_to(stage).as_posix(): p.read_bytes()
+                    for p in stage.rglob("*") if p.is_file()}
+        java, classpath = compile_adapter(args.sdk, work)
+        command = [str(java), "-Dlog4j.configurationFile=" +
+                   str(ROOT / "tools/tizen/sdk-signing-log.xml"), "-cp", classpath,
+                   "keycertificategenerator.VemmSdkSigning", "sign",
+                   str(args.sdk), str(stage), str(p12)]
+        result = subprocess.run(command, input=password + "\n", text=True,
+                                capture_output=True, timeout=180)
+        if result.returncode:
+            raise RuntimeError("Installed SDK signing failed; private diagnostics withheld")
+        for name, data in expected.items():
+            if (stage / name).read_bytes() != data:
+                raise RuntimeError("SDK changed an approved product payload entry")
+        actual = {p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()}
+        if actual != set(expected) | {"author-signature.xml", "signature1.xml"}:
+            raise RuntimeError("Unexpected signed payload inventory")
+        args.output.mkdir(parents=True, exist_ok=True)
+        target = args.output / ("Vemm-" + args.version + ".wgt")
+        if target.exists():
+            raise FileExistsError(target)
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in sorted(actual):
+                archive.write(stage / name, name)
+        build.verify_package(target, expected)
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        target.with_suffix(".wgt.sha256").write_text(digest + "  " + target.name + "\n")
+        print(json.dumps({"package": target.name, "sha256": digest,
+                          "bytes": target.stat().st_size, "payload_files": len(expected)}))
+
+
+if __name__ == "__main__":
+    main()
