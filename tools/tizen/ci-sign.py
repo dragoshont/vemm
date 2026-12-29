@@ -106,7 +106,14 @@ def main():
         with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
             for name in sorted(actual):
                 archive.write(stage / name, name)
-        build.verify_package(target, expected)
+        with zipfile.ZipFile(target) as archive:
+            if len(archive.namelist()) != len(set(archive.namelist())):
+                raise RuntimeError("Duplicate packaged entries")
+            if set(archive.namelist()) != actual:
+                raise RuntimeError("Packaged inventory differs from verified staging")
+            for name, data in expected.items():
+                if archive.read(name) != data:
+                    raise RuntimeError("Packaged product bytes differ from approved staging")
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
         target.with_suffix(".wgt.sha256").write_text(digest + "  " + target.name + "\n")
         (args.output / "Vemm-signature-verification.txt").write_text(verification.stdout)

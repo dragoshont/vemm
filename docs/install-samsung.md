@@ -1,15 +1,36 @@
 # Install Vemm for Samsung Tizen
 
-**No Vemm package has been released.** The
+The published [0.2.0 prerelease](https://github.com/dragoshont/vemm/releases/tag/v0.2.0)
+is historical. Public 0.3.2 is being prepared; its final signed artifact and
+checksum must be verified before installation. The
 [canonical releases page](https://github.com/dragoshont/vemm/releases) is the
-only Vemm release source. There is no current Vemm download or Samsung Store
-listing; source readiness is not signed-package or TV acceptance.
+only Vemm release source. No Samsung Store approval is implied;
+source readiness is not signed-package or TV acceptance.
+
+## Public 0.3.2: required one-time reinstall
+
+The original signing-author password is unavailable. Public 0.3.2 will use a
+new permanent public signing author through the existing GitHub Actions
+release workflow. **Existing Vemm installations signed by the original author
+must be uninstalled and public 0.3.2 reinstalled. An in-place update will not
+work across this author change.** Settings and saved sign-in may be lost;
+expect to reconfigure and relink Plex. Fresh installs are unaffected by this
+migration.
+
+Use the final verified release instructions when the artifact is available.
+This documentation does not authorize an agent to uninstall, reset or operate
+on a TV. The preserved private test packages remain signed by the original
+author and are not the new public package.
+
+Intermittent 2017/Tizen 3 playback and seek crashes remain under investigation.
+The earlier narrow UE55MU6172 journey is not an all-regressions-fixed claim.
 
 Vemm is a **separate install**, with package `VemmTvApp0`, application
 `VemmTvApp0.Vemm` and `vemm-tizen-*` local data. It does not update, uninstall
 or import credentials/preferences from the historical Plx app. You must link
 Plex again. Preserve an existing app and its author certificate; do not
-uninstall it to work around a signing-author mismatch.
+uninstall the historical Plx app to simulate a Vemm migration. The explicit
+public 0.3.2 Vemm author-change reinstall above is a separate case.
 
 ## Build the current source
 
@@ -38,7 +59,7 @@ unverified download URL.
 
 Developer installation needs Samsung Developer Mode, an authorized target and
 the appropriate author/distributor signing profile. Retain the Vemm author for
-future Vemm updates. An SDK acknowledgement or app-list entry is not proof of
+future updates after the one-time author migration. An SDK acknowledgement or app-list entry is not proof of
 installed version, successful playback or Samsung Store approval.
 
 ## Historical Plx users

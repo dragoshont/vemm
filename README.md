@@ -25,9 +25,27 @@ The implementation uses **Tizen Web APIs, HTML/CSS/JavaScript and Samsung AVPlay
 
 ## Release status and installation identity
 
-**No Vemm package has been released.** Vemm uses the separate package/application
+The published [Vemm 0.2.0 prerelease](https://github.com/dragoshont/vemm/releases/tag/v0.2.0)
+remains available. **Public 0.3.2 is being prepared; use only verified assets
+from the canonical release.**
+
+**One-time 0.3.2 signing-author migration:** the public release will use a new
+permanent signing author because the original author's signing password is
+unavailable. **Existing Vemm users must uninstall and reinstall public 0.3.2;
+an in-place update from the original author will not work.** Uninstalling may
+erase settings and saved sign-in, so expect to reconfigure and relink Plex.
+Fresh installations are unaffected by this author-change migration. This is
+an explicit migration requirement, not permission for automated TV uninstall
+or reset. Public signing is through the existing GitHub Actions workflow,
+not a local PC release-signing route; artifact verification is pending.
+
+**Known issue:** intermittent playback/seek crashes on 2017/Tizen 3 TVs remain
+under investigation. A successful earlier UE55MU6172 resume/seek/Back journey
+does not establish that all regressions are fixed or every model is supported.
+
+Vemm uses the separate package/application
 identity `VemmTvApp0` / `VemmTvApp0.Vemm`, its own `vemm-tizen-*` local data and
-a future Vemm signing author. It will not update, uninstall or import
+its own signing author. It will not update, uninstall or import
 credentials/preferences from the historical Plx app.
 
 The latest Samsung package published in the archived predecessor is the historical
@@ -50,7 +68,7 @@ These are implemented features, not a promise that every codec or workflow
 works on every TV. See [feature/readiness detail](docs/samsung-upstream-readiness.md)
 and [known release and deployment limits](docs/samsung-0.2.7-rollout.md).
 Published 0.2.7 has a reported Account D-pad access issue; current main contains
-the source fix, but no Vemm release or new named-device acceptance is implied.
+the source fix; the historical report is not proof of current named-device acceptance.
 
 ## Hardware acceleration: what works, and what did not help
 
