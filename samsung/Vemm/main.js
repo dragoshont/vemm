@@ -5288,6 +5288,13 @@
     // is written to Plex before the press; moving away, another start or leaving the page discards it and
     // its server conversion. load() gives { item, offset } (full metadata), or null for no preload.
     function preloadOnFocus(node, client, load) {
+        var productinfo = window.webapis && window.webapis.productinfo;
+        var model = "";
+        try {
+            if (productinfo && typeof productinfo.getModelCode === "function") { model = productinfo.getModelCode(); }
+        } catch (unavailable) { model = ""; }
+        // A/B mitigation for suspected READY teardown stalls, not a confirmed native freeze fix.
+        if (model === "QE55QN70FAUXXH" || model === "QE65Q80CATXXH") { return; }
         node.addEventListener("focus", function () {
             preload.arm(function (alive) {
                 var loading = !player && !playerClosing && !document.hidden && window.webapis && window.webapis.avplay && load();

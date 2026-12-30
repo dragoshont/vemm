@@ -15,7 +15,7 @@ var movie = {
         ] }] }]
 };
 var onDeck = Object.assign({}, movie, { ratingKey: "99", type: "episode", title: "Next episode", viewOffset: 20000 });
-async function run(seekBackCase) {
+async function run(seekBackCase, focusModel) {
     var dom = new JSDOM(fs.readFileSync(path.join(app, "index.html"), "utf8"), {
         url: "https://app.synthetic.invalid", runScripts: "outside-only"
     });
@@ -23,6 +23,7 @@ async function run(seekBackCase) {
     window.TextDecoder = TextDecoder;
     var requests = [];
     var nativeCalls = [];
+    var prepareCalls = 0;
     var state = "NONE";
     var position = 0;
     var listener;
@@ -73,7 +74,7 @@ async function run(seekBackCase) {
         setListener: function (value) {
             listener = Object.assign({}, value, { oncurrentplaytime: function (time) { clockRan = true; value.oncurrentplaytime(time); } });
         },
-        prepareAsync: function (success) { state = "READY"; success(); },
+        prepareAsync: function (success) { prepareCalls += 1; state = "READY"; success(); },
         getDuration: function () { return movie.duration; },
         getCurrentTime: function () { return position; },
         play: function () { nativeCalls.push("play"); state = "PLAYING"; },
@@ -90,6 +91,15 @@ async function run(seekBackCase) {
         },
         setSilentSubtitle: function (silent) { nativeCalls.push("silent:" + silent); }
     } };
+    if (focusModel) {
+        window.webapis.productinfo = focusModel === "missing-model" ? {} : {
+            getModelCode: function () {
+                if (focusModel === "unavailable-model") { throw new Error("Synthetic model unavailable"); }
+                return focusModel;
+            }
+        };
+        Object.defineProperty(window.document, "hidden", { configurable: true, value: false });
+    }
     window.fetch = function (target, options) {
         var url = new URL(target);
         requests.push({ path: url.pathname, query: url.searchParams, method: options.method });
@@ -243,7 +253,44 @@ async function run(seekBackCase) {
         window.document.querySelector('input[name="server"]').value = "https://pms.synthetic.invalid";
         click("Connect");
         await settle();
+        if (focusModel) {
+            var affected = ["QE55QN70FAUXXH", "QE65Q80CATXXH"].includes(focusModel);
+            window.document.querySelector(".media-card").click(); await settle();
+            var focusedPreloads = Array.from(preloadTimers.values());
+            preloadTimers.clear();
+            focusedPreloads.forEach(function (callback) { callback(); });
+            await settle();
+            assert.strictEqual(nativeCalls.includes("open"), !affected,
+                focusModel + ": only the two exact A/B targets suppress focus-triggered native preparation");
+            assert.strictEqual(prepareCalls, affected ? 0 : 1, "Focus suppression must also avoid native prepare");
+            window.document.dispatchEvent(new window.KeyboardEvent("keydown", { keyCode: 10009, bubbles: true }));
+            await settle();
+            assert(window.document.querySelector(".screen-home"), "Summary Back returns Home without needing playback");
+            assert.strictEqual(state, "NONE");
+            if (affected) { assert.deepStrictEqual(nativeCalls, [], "Modern summary focus then Back never touches AVPlay"); }
+            for (var explicit of ["Resume", "Play from beginning"]) {
+                window.document.querySelector(".media-card").click(); await settle();
+                var beforeExplicit = nativeCalls.filter(function (call) { return call === "open"; }).length;
+                var beforePrepare = prepareCalls;
+                position = 0;
+                click(explicit); await settle();
+                assert.strictEqual(state, "PLAYING", focusModel + ": explicit " + explicit + " still prepares and plays");
+                assert.strictEqual(nativeCalls.filter(function (call) { return call === "open"; }).length, beforeExplicit + 1);
+                assert.strictEqual(prepareCalls, beforePrepare + 1, "Explicit start still prepares normally");
+                assert.strictEqual(position, explicit === "Resume" ? movie.viewOffset : 0,
+                    "Explicit start preserves its resume/start offset branch");
+                window.document.dispatchEvent(new window.KeyboardEvent("keydown", { keyCode: 413, bubbles: true }));
+                await settle();
+                window.document.dispatchEvent(new window.KeyboardEvent("keydown", { keyCode: 10009, bubbles: true }));
+                await settle();
+            }
+            return;
+        }
         if (seekBackCase) { await seekBackJourney(seekBackCase); return; }
+        for (var focusControl of ["QE55QN70FAUXXH", "QE65Q80CATXXH", "UE55MU6172", "QE55QN70FAUXXH-unknown",
+                "missing-model", "unavailable-model"]) {
+            await run(null, focusControl);
+        }
         for (var seekBackControl of ["no-seek", "before-dispatch", "native-success", "native-error", "pause-before-settlement"]) {
             await run(seekBackControl);
         }
