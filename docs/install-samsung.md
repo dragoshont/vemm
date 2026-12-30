@@ -120,6 +120,46 @@ Plex again. Preserve an existing app and its author certificate; do not
 uninstall the historical Plx app to simulate a Vemm migration. The explicit
 conditional Vemm author-change reinstall above is a separate case.
 
+## Add Vemm to Home and check Recents
+
+After installing Vemm, use the **TV remote in Samsung's system menus**, not
+Vemm's Account menu:
+
+1. Press **Home**, then select **Apps**.
+2. Open **Settings** or **App Settings**, highlight **Vemm**, and choose
+   **Add to Home** if it is available.
+3. Where placement is offered, use the directional pad to choose a position
+   and press **Select/OK**. Open Vemm from that shortcut to check that it
+   launches the intended app.
+
+These are Samsung's [documented Add to Home instructions](https://www.samsung.com/us/support/answer/ANS10005205/).
+On the 2016-2018 launcher described in Samsung's
+[prelaunch guide](https://developer.samsung.com/smarttv/develop/guides/fundamentals/prelaunching-applications.html),
+highlight the app in **Apps**, then press **Up** to reach **Add to Home**.
+Menu names and layout vary by model, region and firmware. The prelaunch
+guide's reboot step concerns background prelaunch testing; it is not needed
+for these shortcut instructions.
+
+**If Add to Home is absent or disabled**, record which case you see. That
+does not by itself establish a Vemm source bug or that all developer-installed
+apps are ineligible. The consumer guide describes App Store apps, while the
+older developer guide also describes adding a test app to Home; neither
+guarantees pinning for every sideloaded build. Do not change privileges, icons,
+certificates or reinstall/reset the TV merely to obtain a shortcut.
+
+Home placement and **Recents** are separate Samsung-managed behaviors.
+After an ordinary Vemm launch and return to Home, check each surface
+separately. A successful install or launch is not proof of either, and
+Vemm's app-only screenshots cannot show the system launcher.
+
+If it still fails, report the TV's full model suffix/region, firmware/Tizen
+version, installed Vemm version and download, and installer name/version in
+[issue #11](https://github.com/dragoshont/vemm/issues/11). Include whether
+**Add to Home** was absent, disabled or selectable, what happened when selected,
+and whether the icon appeared in Home or Recents. A cropped photo of that
+menu is useful; omit account details, server addresses, DUIDs and certificates.
+Missing reporter details do not prevent trying the documented menu route.
+
 ## Build the current source
 
 Developers can use the [source/build guide](building.md) and
