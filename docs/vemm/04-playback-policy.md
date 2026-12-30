@@ -152,7 +152,12 @@ an episode during a native buffer wait or explicit pause.
 Failed startup retires that session's countdown; explicit recovery and clock
 movement allow the replacement session's normal countdown.
 Back/Watch Credits still cancels it, and native completion retires the old
-countdown. The saved Countdown/After credits/Off modes are unchanged.
+countdown. Fresh installations default to **Play after credits**, so an early
+final credits marker does not start an automatic countdown. Existing saved
+Countdown/After credits/Off choices and explicit legacy `autoNext` intent are
+preserved; older saved preferences are not silently migrated. Use Play after
+credits or Watch Credits to avoid an early countdown on an existing install.
+This default change does not repair the server's marker timing.
 
 Buffer settings are attempted in native `IDLE`, before prepare. Each open records
 play and resume acceptance separately and clears the preceding open's fallback.

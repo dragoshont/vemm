@@ -7,7 +7,7 @@ var storage = {
     setItem: function (key, next) { value = next; },
     removeItem: function () { value = null; }
 };
-assert.deepStrictEqual(prefs.load(storage), { quality: "original", language: "en", nextEpisode: "countdown",
+assert.deepStrictEqual(prefs.load(storage), { quality: "original", language: "en", nextEpisode: "after_credits",
     continueAction: "details", skipInterval: 10, subtitleSize: "medium", subtitlePosition: "low",
     subtitleColor: "white", subtitleBackground: "off", subtitleDelayMs: 0, directPlay: "auto", enhancedGraphics: false, saveHomeArtwork: false, artworkLimitMb: 10, saveLibraryArtwork: false, preloadArtwork: true, autoAdvanceFeatures: true, minBuffer: 1, skipIntro: "button", skipCredits: "button", theme: "blue", accent: "theme", autoOpenProfile: false, ratingSources: ["rt_critic", "rt_audience", "imdb", "tmdb"] });
 value = JSON.stringify({ quality: "720", language: "en", autoNext: false });
@@ -17,6 +17,12 @@ assert.deepStrictEqual(prefs.load(storage), { quality: "720", language: "en", ne
 value = JSON.stringify({ quality: "720", language: "en", autoNext: true });
 assert.strictEqual(prefs.load(storage).nextEpisode, "countdown", "Auto-play on becomes the LG credits countdown");
 assert.strictEqual("autoNext" in prefs.load(storage), false);
+["countdown", "after_credits", "off"].forEach(function (mode) {
+    value = JSON.stringify({ quality: "original", language: "en", nextEpisode: mode, autoNext: mode === "off" });
+    assert.strictEqual(prefs.load(storage).nextEpisode, mode, "An explicit saved mode wins over legacy flags and the new-install default");
+});
+value = JSON.stringify({ quality: "original", language: "en" });
+assert.strictEqual(prefs.load(storage).nextEpisode, "countdown", "Older saved preferences are not silently migrated to the new-install default");
 prefs.save(storage, { quality: "720", language: "es", nextEpisode: "countdown", token: "synthetic-secret",
     skipInterval: 15, subtitleSize: "large", subtitlePosition: "middle", subtitleColor: "yellow", subtitleDelayMs: 500 });
 assert.strictEqual(value.includes("secret"), false, "Only non-secret preference fields may be persisted");

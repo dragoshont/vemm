@@ -93,7 +93,7 @@
     return {
         load: function (storage) {
             var value = storage.getItem(key);
-            if (!value) { return validate({ quality: "original", language: "en", nextEpisode: "countdown" }); }
+            if (!value) { return validate({ quality: "original", language: "en", nextEpisode: "after_credits" }); }
             try { return validate(JSON.parse(value)); }
             catch (error) { throw new Error("Saved preferences are invalid. Reset app preferences in Settings."); }
         },

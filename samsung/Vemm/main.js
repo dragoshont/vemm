@@ -134,7 +134,7 @@
         onError: function (error) { setStatus(errorText(error), true, error); }
     }) : { arm: function () {}, cancel: function () {}, take: function () { return null; }, settled: function () { return null; } };
     var subtitleSearchGeneration = 0;
-    var preferences = { quality: "original", nextEpisode: "countdown", language: "en", continueAction: "details",
+    var preferences = { quality: "original", nextEpisode: "after_credits", language: "en", continueAction: "details",
         skipInterval: 10, subtitleSize: "medium", subtitlePosition: "low", subtitleColor: "white",
         subtitleBackground: "off", subtitleDelayMs: 0, directPlay: "auto", enhancedGraphics: false,
         saveHomeArtwork: false, artworkLimitMb: 10, saveLibraryArtwork: false, preloadArtwork: true, autoAdvanceFeatures: true,
