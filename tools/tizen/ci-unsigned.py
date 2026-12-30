@@ -25,6 +25,21 @@ def require_context(environment):
         raise ValueError("Unsigned distribution requires this repository's main Actions dispatch")
 
 
+def verify_payload(compiled, expected):
+    if len(expected) != 64:
+        raise ValueError("Reviewed product/legal inventory must contain exactly 64 files")
+    for path in compiled.rglob("*"):
+        if path.is_symlink():
+            raise ValueError("Unsigned SDK output contains a symbolic link")
+        if path.is_file() and (path.name in ("author-signature.xml", "signature1.xml")
+                               or path.suffix.lower() in (".p12", ".pfx", ".pem", ".cer", ".crt", ".pw", ".wgt", ".age")):
+            raise ValueError("Unsigned SDK output contains signing or private artifact remnants")
+    for name, value in expected.items():
+        path = compiled / name
+        if not path.is_file() or path.read_bytes() != value:
+            raise ValueError("SDK output differs from the exact reviewed product/legal payload")
+
+
 def export(source, compiled, output):
     source = source.resolve()
     revision = subprocess.check_output(
@@ -44,18 +59,7 @@ def export(source, compiled, output):
         build.stage(stage, VERSION)
         expected = {p.relative_to(stage).as_posix(): p.read_bytes()
                     for p in stage.rglob("*") if p.is_file()}
-    if len(expected) != 64:
-        raise ValueError("Reviewed product/legal inventory must contain exactly 64 files")
-    for path in compiled.rglob("*"):
-        if path.is_symlink():
-            raise ValueError("Unsigned SDK output contains a symbolic link")
-        if path.is_file() and (path.name in ("author-signature.xml", "signature1.xml")
-                               or path.suffix.lower() in (".p12", ".pfx", ".pem", ".cer", ".crt", ".pw", ".wgt", ".age")):
-            raise ValueError("Unsigned SDK output contains signing or private artifact remnants")
-    for name, value in expected.items():
-        path = compiled / name
-        if not path.is_file() or path.read_bytes() != value:
-            raise ValueError("SDK output differs from the exact reviewed product/legal payload")
+    verify_payload(compiled, expected)
     output.mkdir(parents=True, exist_ok=True)
     archive = output / (NAME + ".zip")
     with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as package:

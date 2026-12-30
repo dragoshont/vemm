@@ -28,6 +28,25 @@ ci_unsigned = load("vemm_ci_unsigned", ROOT / "tools/tizen/ci-unsigned.py")
 
 
 class DistributionTests(unittest.TestCase):
+    def test_unsigned_payload_verification_rejects_changed_product_and_private_remnants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory) / "stage"
+            build.stage(stage, "0.3.2")
+            expected = {p.relative_to(stage).as_posix(): p.read_bytes()
+                        for p in stage.rglob("*") if p.is_file()}
+            ci_unsigned.verify_payload(stage, expected)
+            for name in ("author-signature.xml", "signature1.xml",
+                         "private.p12", "private.crt", "household.wgt.age"):
+                with self.subTest(name=name):
+                    extra = stage / name
+                    extra.write_bytes(b"synthetic private-remnant canary")
+                    with self.assertRaisesRegex(ValueError, "signing or private artifact"):
+                        ci_unsigned.verify_payload(stage, expected)
+                    extra.unlink()
+            (stage / "main.js").write_bytes(b"synthetic changed product")
+            with self.assertRaisesRegex(ValueError, "exact reviewed product/legal"):
+                ci_unsigned.verify_payload(stage, expected)
+
     def test_unsigned_dispatch_and_signing_jobs_are_separate_and_never_tag_automatic(self):
         workflow = (ROOT / ".github/workflows/samsung.yml").read_text()
         self.assertNotIn("tags:", workflow)
