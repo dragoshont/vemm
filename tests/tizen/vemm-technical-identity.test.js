@@ -86,11 +86,19 @@ var installGuide = read("docs/install-samsung.md");
 assert(installGuide.startsWith("# Install Vemm for Samsung Tizen"),
     "Current support/release install links must lead to Vemm, not a historical Plx package");
 assert(installGuide.includes("releases/tag/v0.2.0"), "Retain the actual historical Vemm release");
-assert(installGuide.includes("must be uninstalled and public 0.3.2 reinstalled"),
-    "The author migration must explicitly require reinstall");
-assert(installGuide.includes("Settings and saved sign-in may be lost"),
-    "The author migration must disclose saved-state loss");
-assert(installGuide.includes("Fresh installs are unaffected"));
+["README.md", "docs/install-samsung.md"].forEach(function (name) {
+    var instructions = read(name).replace(/\*\*/g, "").replace(/\s+/g, " ");
+    assert(/If [^.]*existing Vemm installation's (?:signing )?author, (?:you must )?uninstall and reinstall/.test(instructions),
+        name + " must require uninstall/reinstall when an existing installation's author changes");
+    assert(/an in-place update (?:from the old author )?will not work/.test(instructions),
+        name + " must warn that an author change prevents an in-place update");
+    assert(/Settings and saved sign-in may be lost|Uninstalling may erase settings and saved sign-in/.test(instructions),
+        name + " must disclose saved-state loss when uninstalling");
+    assert(/Fresh install(?:ation)?s are unaffected/.test(instructions),
+        name + " must exempt fresh installs from author-change migration");
+    assert(instructions.includes("Downloading source alone does not require uninstalling anything."),
+        name + " must not require source-only users to uninstall");
+});
 assert(installGuide.includes("VemmTvApp0.Vemm"));
 assert(!installGuide.includes("/releases/download/samsung-v"),
     "The current install guide must not offer an old package as Vemm");
