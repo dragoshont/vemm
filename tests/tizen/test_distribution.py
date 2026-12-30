@@ -28,6 +28,29 @@ ci_unsigned = load("vemm_ci_unsigned", ROOT / "tools/tizen/ci-unsigned.py")
 
 
 class DistributionTests(unittest.TestCase):
+    def test_private_distributor_scope_is_pinned_without_modern_fallback(self):
+        modern = "5c350a153c07b2092ebfe4273e73e1b4c8f84efda9ae38f273a122e8731fa5f4"
+        mu = "f58f584277d4b39a56ef1fe260d40a18acaab7e1919aa6dce8cfef7b9a8b09a4"
+        ci_sign.require_distributor_identity(modern, 2)
+        ci_sign.require_distributor_identity(mu, 1)
+        for fingerprint, count in ((modern, 1), (mu, 2), ("0" * 64, 1), (mu, 3)):
+            with self.subTest(count=count, fingerprint=fingerprint):
+                with self.assertRaisesRegex(ValueError, "selected device scope"):
+                    ci_sign.require_distributor_identity(fingerprint, count)
+        workflow = (ROOT / ".github/workflows/samsung.yml").read_text()
+        self.assertIn("options: [modern_pair, mu6172]\n        default: modern_pair", workflow)
+        steps = re.split(r"^      - ", workflow, flags=re.MULTILINE)
+        modern_step = next(step for step in steps
+                           if step.startswith("name: Sign and encrypt household-only two-TV"))
+        mu_step = next(step for step in steps
+                       if step.startswith("name: Sign and encrypt household-only MU"))
+        self.assertIn("inputs.household_target == 'modern_pair'", modern_step)
+        self.assertIn("inputs.household_target == 'mu6172'", mu_step)
+        self.assertNotIn("VEMM_MU_DISTRIBUTOR_", modern_step)
+        self.assertNotIn("VEMM_TV_DISTRIBUTOR_", mu_step)
+        self.assertIn("--private-device-count 1", mu_step)
+        self.assertNotIn("||", mu_step)
+
     def test_unsigned_payload_verification_rejects_changed_product_and_private_remnants(self):
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory) / "stage"

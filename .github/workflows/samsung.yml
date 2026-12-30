@@ -23,6 +23,11 @@ on:
         description: 'Household-only encrypted signing (main dispatch only; never publish)'
         type: boolean
         default: false
+      household_target:
+        description: 'Private distributor selection; modern pair remains the default'
+        type: choice
+        options: [modern_pair, mu6172]
+        default: modern_pair
       unsigned_version:
         description: 'Public SIGN BEFORE INSTALL prebuilt (0.3.2 only; no signing inputs)'
         type: string
@@ -93,10 +98,13 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.sign_version }}
           HOUSEHOLD_PRIVATE: ${{ inputs.household_private }}
+          HOUSEHOLD_TARGET: ${{ inputs.household_target }}
         run: |
           if [[ "$HOUSEHOLD_PRIVATE" == true ]]; then
             [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_REPOSITORY" == dragoshont/vemm ]] \
               || { echo "::error::household signing requires main workflow dispatch"; exit 1; }
+            [[ "$HOUSEHOLD_TARGET" == modern_pair || "$HOUSEHOLD_TARGET" == mu6172 ]] \
+              || { echo "::error::invalid household distributor selection"; exit 1; }
           fi
           version="$INPUT_VERSION"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid signing version"; exit 1; }
@@ -112,7 +120,7 @@ jobs:
           ${{ secrets.VEMM_AUTHOR_PW }}
           VEMM_SIGNING_INPUT
       - name: Sign and encrypt household-only two-TV candidate
-        if: ${{ inputs.household_private && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+        if: ${{ inputs.household_private && inputs.household_target == 'modern_pair' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
         shell: bash
         run: |
           python3 tools/tizen/ci-sign.py '${{ steps.plan.outputs.version }}' --compiled-stage "$RUNNER_TEMP/vemm-unsigned-output" --author-sha256 "$AUTHOR_SHA256" --household-private --age-recipient age1ma6vgarre66x9y5r7sye7za24mfkaddrm33cd3t92ztmj4ra09ps3n2rrr <<'VEMM_SIGNING_INPUT'
@@ -121,6 +129,17 @@ jobs:
           ${{ secrets.VEMM_TV_DISTRIBUTOR_P12_B64 }}
           ${{ secrets.VEMM_TV_DISTRIBUTOR_PW }}
           ${{ secrets.VEMM_TV_DISTRIBUTOR_SHA256 }}
+          VEMM_SIGNING_INPUT
+      - name: Sign and encrypt household-only MU candidate
+        if: ${{ inputs.household_private && inputs.household_target == 'mu6172' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: |
+          python3 tools/tizen/ci-sign.py '${{ steps.plan.outputs.version }}' --compiled-stage "$RUNNER_TEMP/vemm-unsigned-output" --author-sha256 "$AUTHOR_SHA256" --household-private --private-device-count 1 --age-recipient age1ma6vgarre66x9y5r7sye7za24mfkaddrm33cd3t92ztmj4ra09ps3n2rrr <<'VEMM_SIGNING_INPUT'
+          ${{ secrets.VEMM_AUTHOR_P12_B64 }}
+          ${{ secrets.VEMM_AUTHOR_PW }}
+          ${{ secrets.VEMM_MU_DISTRIBUTOR_P12_B64 }}
+          ${{ secrets.VEMM_MU_DISTRIBUTOR_PW }}
+          ${{ secrets.VEMM_MU_DISTRIBUTOR_SHA256 }}
           VEMM_SIGNING_INPUT
       - name: Archive matching complete source
         if: ${{ !inputs.household_private }}

@@ -28,6 +28,15 @@ def require_household_context(environment, recipient):
         raise ValueError("Household output requires the verified owner-controlled recipient")
 
 
+def require_distributor_identity(fingerprint, count):
+    expected = {
+        1: "f58f584277d4b39a56ef1fe260d40a18acaab7e1919aa6dce8cfef7b9a8b09a4",
+        2: "5c350a153c07b2092ebfe4273e73e1b4c8f84efda9ae38f273a122e8731fa5f4",
+    }
+    if expected.get(count) != fingerprint:
+        raise ValueError("Private distributor identity does not match the selected device scope")
+
+
 def sdk_tools(sdk):
     java = sdk / "jdk/bin/java"
     javac = sdk / "jdk/bin/javac"
@@ -59,6 +68,7 @@ def main():
     parser.add_argument("--compiled-stage", type=Path, required=True)
     parser.add_argument("--household-private", action="store_true")
     parser.add_argument("--age-recipient")
+    parser.add_argument("--private-device-count", type=int, choices=(1, 2), default=2)
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         parser.error("Release signing is restricted to GitHub Actions")
@@ -75,6 +85,7 @@ def main():
         if (not distributor_encoded or len(distributor_password) < 24
                 or not re.fullmatch(r"[0-9a-f]{64}", distributor_sha256)):
             parser.error("Private distributor inputs are required on standard input")
+        require_distributor_identity(distributor_sha256, args.private_device_count)
     os.umask(0o077)
     spec = importlib.util.spec_from_file_location("vemm_build", ROOT / "samsung/build.py")
     build = importlib.util.module_from_spec(spec)
@@ -122,10 +133,13 @@ def main():
             actual.remove(".manifest.tmp")
         if actual != set(expected) | {"author-signature.xml", "signature1.xml"}:
             raise RuntimeError("Unexpected signed payload inventory")
-        verification = subprocess.run(
-            [str(java), "-cp", classpath, "VemmVerifySignature",
+        verify_command = [str(java), "-cp", classpath, "VemmVerifySignature",
              str(stage), str(args.sdk), args.author_sha256,
-             "private" if args.household_private else "new"],
+             "private" if args.household_private else "new"]
+        if args.household_private:
+            verify_command.append(str(args.private_device_count))
+        verification = subprocess.run(
+            verify_command,
             input=(distributor_sha256 + "\n") if args.household_private else None,
             text=True, capture_output=True, timeout=60)
         if verification.returncode:
@@ -164,7 +178,8 @@ def main():
                 "ciphertext": encrypted.name,
                 "ciphertext_sha256": hashlib.sha256(encrypted.read_bytes()).hexdigest(),
                 "ciphertext_bytes": encrypted.stat().st_size,
-                "payload_files": len(expected), "scope": "HOUSEHOLD-PRIVATE-TWO-TV",
+                "payload_files": len(expected),
+                "scope": "HOUSEHOLD-PRIVATE-MU-TV" if args.private_device_count == 1 else "HOUSEHOLD-PRIVATE-TWO-TV",
                 "plaintext_uploaded": False, "device_trust_proven": False,
             }))
             return

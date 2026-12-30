@@ -37,6 +37,10 @@ public final class VemmVerifySignature {
         String expectedAuthor = args[2];
         String version = args.length >= 4 ? args[3] : "old";
         boolean household = "private".equals(version);
+        int expectedDeviceCount = household && args.length == 5 ? Integer.parseInt(args[4]) : 2;
+        if (household && expectedDeviceCount != 1 && expectedDeviceCount != 2) {
+            throw new IllegalArgumentException("Expected one-device MU or two-device modern distributor scope");
+        }
         if (!"old".equals(version) && !"new".equals(version) && !household) {
             throw new IllegalArgumentException("Expected SDK distributor version");
         }
@@ -197,10 +201,11 @@ public final class VemmVerifySignature {
                             }
                         }
                     }
-                    if (count != 2 || devices.size() != 2) {
-                        throw new SecurityException("Private distributor must bind exactly two distinct devices");
+                    if (count != expectedDeviceCount || devices.size() != expectedDeviceCount) {
+                        throw new SecurityException("Private distributor device bindings differ from selected scope");
                     }
-                    System.out.println("private-distributor-device-count=2 pinned-identity=true");
+                    System.out.println("private-distributor-device-count=" + expectedDeviceCount
+                        + " pinned-identity=true");
                 }
             }
             DOMValidateContext context = new DOMValidateContext(
