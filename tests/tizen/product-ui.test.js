@@ -715,15 +715,19 @@ async function run(seekBackCase, focusModel, focusTizen) {
         click("15 seconds");
         assert.strictEqual(window.document.activeElement.textContent, "Skip interval: 15 seconds");
         var nextEpisode = Array.from(window.document.querySelectorAll(".settings-menu button")).find(function (node) {
-            return node.textContent === "Next episode: Countdown during credits";
+            return node.textContent === "Next episode: Play after credits";
         });
         nextEpisode.focus();
         nextEpisode.click();
         assert.deepStrictEqual(Array.from(window.document.querySelectorAll(".screen button")).map(function (node) {
             return node.textContent; }).slice(0, 3), ["Countdown during credits", "Play after credits", "Off"]);
-        click("Play after credits");
-        assert.strictEqual(window.document.activeElement.textContent, "Next episode: Play after credits",
+        click("Countdown during credits");
+        assert.strictEqual(window.document.activeElement.textContent, "Next episode: Countdown during credits",
             "Changing a preference must retain remote focus on that row");
+        assert.strictEqual(JSON.parse(window.localStorage.getItem("vemm-tizen-preferences")).nextEpisode, "countdown",
+            "An explicit saved Countdown choice is retained despite the fresh-install default");
+        click("Next episode: Countdown during credits");
+        click("Play after credits");
         click("Direct play: Auto");
         assert.deepStrictEqual(Array.from(window.document.querySelectorAll(".screen button")).map(function (node) {
             return node.textContent; }).slice(0, 3), ["Auto", "Force", "Off"]);
