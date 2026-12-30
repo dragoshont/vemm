@@ -207,6 +207,8 @@ jobs:
           path: |
             ${{ runner.temp }}/vemm-public-unsigned/Vemm-${{ inputs.unsigned_version }}-SIGN-BEFORE-INSTALL.zip
             ${{ runner.temp }}/vemm-public-unsigned/Vemm-${{ inputs.unsigned_version }}-SIGN-BEFORE-INSTALL.zip.sha256
+            ${{ runner.temp }}/vemm-public-unsigned/Vemm-${{ inputs.unsigned_version }}.wgt
+            ${{ runner.temp }}/vemm-public-unsigned/Vemm-${{ inputs.unsigned_version }}.wgt.sha256
             ${{ runner.temp }}/vemm-public-unsigned/Vemm-${{ inputs.unsigned_version }}-unsigned-provenance.json
             ${{ runner.temp }}/vemm-public-unsigned/Vemm-source-${{ env.REVIEWED_SOURCE }}.zip
             ${{ runner.temp }}/vemm-public-unsigned/Vemm-source-${{ env.REVIEWED_SOURCE }}.zip.sha256

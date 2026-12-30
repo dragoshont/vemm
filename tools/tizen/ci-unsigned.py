@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
 
 
@@ -56,6 +57,36 @@ def verify_public_source_paths(paths):
             raise ValueError("Complete public source contains a private signing or package artifact")
 
 
+def write_plain_unsigned_wgt(output, payload, version):
+    reviewed_source(version)
+    verify_public_source_paths(payload)
+    if len(payload) != 64 or "config.xml" not in payload:
+        raise ValueError("Plain unsigned widget requires the exact 64-file root-config payload")
+    for path in payload:
+        if path.startswith("/") or "\\" in path or ".." in path.split("/"):
+            raise ValueError("Plain unsigned widget contains an unsafe archive path")
+    config = ET.fromstring(payload["config.xml"])
+    app = config.find("{http://tizen.org/ns/widgets}application")
+    if (config.get("version") != version or app is None
+            or app.get("id") != "VemmTvApp0.Vemm" or app.get("package") != "VemmTvApp0"):
+        raise ValueError("Plain unsigned widget identity or version differs")
+    target = output / ("Vemm-" + version + ".wgt")
+    with zipfile.ZipFile(target, "x", zipfile.ZIP_DEFLATED) as package:
+        for path, data in sorted(payload.items()):
+            entry = zipfile.ZipInfo(path, (2026, 12, 30, 0, 0, 0))
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            entry.external_attr = 0o100644 << 16
+            package.writestr(entry, data)
+    with zipfile.ZipFile(target) as package:
+        if (len(package.namelist()) != 64 or set(package.namelist()) != set(payload)
+                or package.testzip() is not None
+                or any(package.read(path) != data for path, data in payload.items())):
+            raise ValueError("Plain unsigned widget failed inventory, CRC or payload readback")
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    target.with_suffix(".wgt.sha256").write_text(digest + "  " + target.name + "\n")
+    return target, digest
+
+
 def export(source, compiled, output, version="0.3.2"):
     source_sha, source_tree = reviewed_source(version)
     name = "Vemm-" + version + "-SIGN-BEFORE-INSTALL"
@@ -97,6 +128,7 @@ def export(source, compiled, output, version="0.3.2"):
                 raise ValueError("Prebuilt archive changed an approved product/legal entry")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix(".zip.sha256").write_text(digest + "  " + archive.name + "\n")
+    plain_widget, plain_digest = write_plain_unsigned_wgt(output, expected, version)
     source_spec = importlib.util.spec_from_file_location(
         "vemm_unsigned_source", source / "samsung/source_bundle.py")
     source_bundle = importlib.util.module_from_spec(source_spec)
@@ -120,6 +152,10 @@ def export(source, compiled, output, version="0.3.2"):
         "SDK": "Tizen Studio Web CLI 6.0",
         "archive": archive.name, "archive_sha256": digest,
         "archive_bytes": archive.stat().st_size,
+        "plain_unsigned_widget": plain_widget.name,
+        "plain_unsigned_widget_sha256": plain_digest,
+        "plain_unsigned_widget_bytes": plain_widget.stat().st_size,
+        "plain_unsigned_widget_config_at_root": True,
         "payload_file_count": len(expected),
         "payload_sha256": {name: hashlib.sha256(value).hexdigest()
                            for name, value in sorted(expected.items())},
