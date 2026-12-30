@@ -7,8 +7,11 @@ Tizen Studio 6.1 installation, Tizen CLI 2.5.25, SDB 4.2.36, Samsung signing, De
 hello/probe apps and the historical Samsung client installed and launched. The gotchas
 below are the ones actually hit. Where a page changes, Samsung's wins. Ask the owner before installing anything.
 
-**Looking for a Vemm download?** Read the [installation status](install-samsung.md):
-no Vemm package has been released. This page is for building and developing the client.
+**Looking for a Vemm download?** The public [0.3.2 installation guide](install-samsung.md)
+provides a CI-built unsigned **SIGN BEFORE INSTALL** prebuilt and source.
+No product build is needed for that prebuilt, but your own Samsung TV signing
+profile is required. Private target-bound test packages are not public downloads;
+a later private test version is not a new public release.
 
 ## What you are building
 
@@ -57,12 +60,43 @@ serial number, IP address or account name in a commit, issue or screenshot.
 
 1. In Tizen Studio open Tools > Certificate Manager and add a profile, type **Samsung** (not Tizen) > TV.
    Retail TVs need the Samsung type; it signs you in with your Samsung account.
-2. Create an **author** certificate, then a **distributor** certificate. Enter the TV's DUID in the distributor step [samsung].
+2. Reuse the known installed **author** for an update, then create/reuse a
+   **Samsung TV distributor** covering the exact intended TV DUID. Compare
+   candidate and installed author identities before choosing update versus
+   an explicitly authorized one-time migration. Preserve the existing author
+   and certificate custody; do not reissue merely because a wizard hangs.
 3. Keep the `.p12` files and passwords outside the repository (treat them like the repo's other private files).
-4. **Give the TV the certificate before the first install:** `tizen install-permit -s <target>` (Device
-   Manager: right-click the TV > "Permit to install applications"). Without it the install ends in
-   `install failed[118]` with no further reason, which looks like a broken certificate but is not.
-   Quit Certificate Manager afterwards: it keeps restarting its own `sdb` server.
+4. **Install permission is a separate authorized TV mutation**, not implied by
+   signing or connecting. Use Device Manager's "Permit to install applications",
+   or the saved profile directory containing `device-profile.xml`:
+   ```sh
+   tizen install-permit -s TV_SERIAL -- PROFILE_DIRECTORY
+   ```
+   Bind the directory to the verified exact target and require the literal
+   successful response **`InstallPermitted`**, not exit status alone. Keep this
+   directory private. Error118 is generic: check the actual native reason,
+   signing chain/author, target coverage, manifest and permit independently.
+   A successful permit does not prove installation or playback.
+
+Owner sign-in/MFA stays in the normal SDK browser. Never copy auth URLs, codes,
+tokens or browser sessions into scripts, logs or chat. A Samsung TV **Public**
+privilege distributor is still target-bound; "Public" is not redistribution
+permission. Public CI unsigned prebuilt files contain no signing identity.
+Official private TV packages/certificates and their target lists remain private.
+
+### Certificate Manager hangs after device selection or sign-in
+
+A witnessed UI-event-thread hang involved `SdbHelperPlatformInfo` refreshing
+the sign-in dialog. Preserve the selected connected row and issued author/
+distributor outputs first. After the row is acknowledged, release **only this
+operation's positively owned temporary SDB connection** before Next/callback
+if needed to avoid that refresh. Never disconnect an unknown serial or restart
+a shared SDB server as a generic cure.
+
+Before normal Quit or an explicitly authorized restart of the positively owned
+manager process, reconcile whether issuance already completed and preserve its
+secure material. Do not blindly Finish, reissue certificates or create another
+author. Labels, process names and stale PIDs alone are not restart authority.
 
 A certificate is tied to named devices; installing on a new TV means adding its DUID to the distributor
 certificate and running `install-permit` on that TV.
@@ -123,34 +157,56 @@ workflow. The installed x86_64 Tizen 10 emulator did not launch on this Apple-Si
 
 ### Build and install your own package
 
-Complete sections 1–4 first, or let the toolkit's `cert add` create the certificate for you.
+For public0.3.2, prefer the existing
+[unsigned prebuilt and exact sign/install commands](install-samsung.md#prebuilt-sign-before-install-no-product-build);
+no product build is needed. Complete the authorized profile/device setup first.
+The source-build route below is optional, not permission to create a new author.
 
 1. Clone the canonical Vemm repository and run the host gates above:
    ```sh
    git clone https://github.com/dragoshont/vemm.git
    cd vemm
    ```
-2. Build a signed package. The version is yours to choose:
-   ```sh
-   python3 samsung/build.py 0.0.1
-   ```
-   It writes `samsung/dist/Vemm-0.0.1.wgt` and its `.sha256`, with application
-   ID `VemmTvApp0.Vemm`. Vemm appears as a second app and does not read or
-   replace historical Plx state. Nothing private enters the checkout: the
-   Vemm author certificate lives outside it.
-3. Install it with the toolkit, exactly as for a release:
-   ```sh
-   python3 tools/tizen.py install /path/to/vemm/samsung/dist/Vemm-0.0.1.wgt TV_IP
-   ```
-   The toolkit re-signs with your active profile, installs and checks the TV's app list.
-   A TV refuses a Vemm update signed by a different author. Preserve the Vemm
-   author/profile; do not uninstall a working app to bypass a mismatch.
-4. Open **Vemm** from the TV's Apps screen. A historical **Plx** installation,
+2. Stage/build the exact chosen source with the existing explicit asset/license
+   inventory and version override; use an explicit SDK output directory.
+   The unsigned source gate above is not a distributable signed package.
+   Package that output through normal Tizen Studio/CLI with the verified
+   Samsung TV profile, not an arbitrary active or generic distributor.
+3. Use the supported installation commands in the linked guide with the exact
+   signed output and verified target. Check actual completion and native
+   app/version readback, not a process exit code. Compare author identity first;
+   preserve it for updates. An author-change uninstall/reinstall needs explicit
+   migration authorization and may erase settings/sign-in.
+4. After a successful install, perform the authorized normal launch and check its
+   actual response. A historical **Plx** installation,
    if present, remains separate.
    Scan the QR or enter the displayed code at
    `plex.tv/link`, choose your profile (PIN only if protected), then your server. Sign-in is
    saved automatically in unencrypted TV storage; Settings can turn this off and sign-out
    deletes it.
+
+### Update, explicit migration and acceptance
+
+Only an authorized author-change migration justifies removing the existing
+Vemm app. Uninstall uses the **full application ID**, not package `VemmTvApp0`:
+
+```sh
+tizen uninstall -p VemmTvApp0.Vemm -t VERIFIED_DEVICE_NAME
+```
+
+Verify the named target and actual native absence before installing the exact
+candidate; a "package is not exist" response to the package-only ID is not a
+successful removal. Read back the literal installed application ID and version,
+then verify normal launch separately. Migration can erase settings/sign-in:
+expect genuine owner Plex relinking, never replay household credentials/tokens.
+Fresh installs do not have the old-author migration requirement.
+
+The private MU test sequence demonstrated permit, full-ID removal, exact private
+version installation and normal launch to sign-in. That is not public0.3.2
+signing/install acceptance or full playback proof. A later owner link or
+modern-TV bounded play/Back pass does not prove a native crash cause, a legacy
+timeout fix, or all media/models working. **Stop at the requested boundary**:
+launch is not permission to press Play or continue diagnostics.
 
 The historical Plx client has been installed and used on a 2017 UE55MU6172 (Tizen 3.0), two 2019 UE43RU7092 sets
 (Tizen 5.0), a QE65Q80C and a 2025 QE55QN70F. That is not a support list for other models:
@@ -340,8 +396,8 @@ documentation or affected-model list was found:
 
 | Symptom | Likely cause |
 |---|---|
-| `install failed[118]` | `install-permit` not run for this TV/certificate (section 3) |
-| Signing says "Invalid password" | AES-encrypted `.p12` (see tizen-cert-cli above), a wrong password, or Linux/Docker with no keyring: `security-profiles add` stores masked passwords. Write `profiles.xml` with the plain passwords instead. The real error is in `~/tizen-studio-data/cli/logs/cli.log` |
+| `install failed[118]` | Generic failure: inspect the native reason and independently check chain/author, exact target coverage, manifest and explicit permit result. It does not prove missing permission. |
+| Signing says "Invalid password" | Check the supported SDK credential/profile input and compatibility without exposing values. Do not put plain passwords in `profiles.xml`, export protected credentials, rotate author or weaken integrity as a workaround. Keep raw SDK logs private. |
 | `tizen uninstall` says "package is not exist" or does nothing | Use the app ID (`<pkg>.<name>`) and `-t <device name>` (above); on Tizen 5.0 it may still do nothing, so delete on the TV |
 | Port 26101 open but `sdb connect` fails | Developer Mode's Host PC IP points at another computer |
 | `sdb connect` fails but `nc -vz <tv-ip> 26101` works | macOS Local Network permission (section 4) |
@@ -356,10 +412,17 @@ Test against the official app on the same TV before claiming an improvement.
 
 ## 8. Rules for device and account tests
 
-- Use a throwaway test server with lawful sample media. Use a guest or test account, never a household's real profile or watch history.
+- Use a throwaway test server with lawful sample media and an explicitly
+  disposable test account. Household Guest/managed profiles are real people,
+  not test fixtures; do not automate writes to their viewing history.
 - Do not disable TLS verification as a shortcut. Record what happens instead.
 - Do not publish tokens, addresses, certificates, or DUIDs.
 - Label results with model, firmware and date; claim only what was observed.
+- Samsung's [application-testing FAQ](https://developer.samsung.com/smarttv/develop/faq/application-testing.html)
+  says retail-TV SDB system/crash logging is unsupported. Use bounded app
+  Web Inspector diagnostics and actual screenshots without promising system
+  logs. App renderer paint is not the AVPlay video plane, physical picture
+  or audio; cached clocks do not prove an outstanding native operation settled.
 
 ## Glossary
 

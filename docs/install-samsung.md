@@ -60,11 +60,41 @@ Keep passwords, private certificate containers, accounts and DUIDs private;
 do not upload them to this repository. A generic SDK distributor is not a
 promised substitute for the official Samsung TV route.
 
+Before an update, compare the candidate author with the known installed
+author and verify the distributor covers the exact target. A Samsung TV
+**Public privilege** certificate is still device-bound, not a universal
+public installer. Private target-bound CI packages and profile directories
+must never be published with the unsigned public prebuilt.
+
+If needed, install permission is a separate authorized operation using
+Device Manager or the saved profile directory containing `device-profile.xml`:
+
+```sh
+tizen install-permit -s TV_SERIAL -- PROFILE_DIRECTORY
+```
+
+Verify the exact target and require the literal **`InstallPermitted`**
+response. Keep the profile directory private. Native error118 is generic,
+not proof that permission is missing; a permit pass is not an install pass.
+
 **If the newly signed package changes an existing Vemm installation's author,
 uninstall and reinstall it; an in-place update will not work across that
 author change.** Settings and saved sign-in may be lost;
 expect to reconfigure and relink Plex. Fresh installs are unaffected by this
 migration.
+
+For an explicitly authorized Vemm-only migration, use the full application ID:
+
+```sh
+tizen uninstall -p VemmTvApp0.Vemm -t VERIFIED_DEVICE_NAME
+```
+
+Do not substitute package `VemmTvApp0`: a no-effect "package is not exist"
+response is not successful removal. Verify native absence, install the exact
+candidate, read back its actual app/version, and verify normal launch
+separately. After a clean migration, genuine owner Plex relinking may be
+required; never replay saved tokens or credentials. Stop at sign-in or any
+other owner-requested boundary rather than starting playback.
 
 Downloading source alone does not require uninstalling anything.
 This documentation does not authorize an agent to uninstall, reset or operate
@@ -74,6 +104,14 @@ does not establish full playback or universal public-package acceptance.
 
 Intermittent 2017/Tizen 3 playback and seek crashes remain under investigation.
 The earlier narrow UE55MU6172 journey is not an all-regressions-fixed claim.
+Later private test installations/launches are not a new public release or
+evidence that those intermittent failures are resolved.
+
+Certificate Manager recovery and bounded app diagnostics are documented in
+the [developer runbook](samsung-getting-started.md). Owner MFA stays in the
+normal SDK browser. Retail SDB system/crash logs are unsupported; app-layer
+screenshots and cached clocks are not video-plane/audio or pending-operation
+settlement proof.
 
 Vemm is a **separate install**, with package `VemmTvApp0`, application
 `VemmTvApp0.Vemm` and `vemm-tizen-*` local data. It does not update, uninstall
