@@ -139,8 +139,9 @@ when playback resumes. Native moving/paused starts likewise ignore stationary
 and backward callbacks, retaining the existing bounded movement deadline.
 These are host ordering guarantees, not proof of the first decoded video frame.
 
-The credits Countdown retains its remaining seconds during pause or a pending
-pause/seek/start and continues when playing. It cannot finish a paused episode.
+The credits Countdown retains its remaining seconds during buffering, pause
+or a pending pause/seek/start and continues when playing. It cannot finish
+an episode during a native buffer wait or explicit pause.
 Back/Watch Credits still cancels it, and native completion retires the old
 countdown. The saved Countdown/After credits/Off modes are unchanged.
 

@@ -548,6 +548,29 @@ async function creditsCountdownRetiresOnBackAndCompletion() {
     }
 }
 
+async function creditsCountdownWaitsForBuffering() {
+    var app = playerFixture();
+    try {
+        await app.settle();
+        app.callbacks.avplay.onEvent({ type: "time", position: 56000, duration: item.duration });
+        await app.settle();
+        app.runTimers(1000);
+        var countdown = app.document.querySelector(".up-next-countdown");
+        assert(countdown.textContent.indexOf("9") !== -1);
+        app.callbacks.avplay.onEvent({ type: "buffering", detail: true });
+        for (var second = 0; second < 10; second += 1) { app.runTimers(1000); }
+        await app.settle();
+        assert.strictEqual(app.stops(), 0, "A native buffer wait cannot finish the episode with its playback clock stalled");
+        assert(countdown.textContent.indexOf("9") !== -1, "Buffering retains the remaining countdown");
+        app.callbacks.avplay.onEvent({ type: "buffering", detail: false });
+        for (second = 0; second < 8; second += 1) { app.runTimers(1000); }
+        assert.strictEqual(app.stops(), 0);
+        app.runTimers(1000);
+        await app.settle();
+        assert.strictEqual(app.stops(), 1, "Buffer recovery continues the remaining playing seconds");
+    } finally { app.dom.window.close(); }
+}
+
 async function timingStatsAndErrors() {
     var app = playerFixture({ cues: [
         { start: 44000, end: 44999, text: "Earlier cue" },
@@ -1462,6 +1485,7 @@ async function run() {
     await upNextAndTracks();
     await creditsCountdownRespectsPause();
     await creditsCountdownRetiresOnBackAndCompletion();
+    await creditsCountdownWaitsForBuffering();
     await timingStatsAndErrors();
     await subtitleTimingUsesTrackBounds();
     await subtitleTimingZeroDetentAndTrackAvailability();
