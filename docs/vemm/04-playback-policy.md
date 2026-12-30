@@ -149,6 +149,8 @@ These are host ordering guarantees, not proof of the first decoded video frame.
 The credits Countdown retains its remaining seconds during buffering, pause
 or a pending pause/seek/start and continues when playing. It cannot finish
 an episode during a native buffer wait or explicit pause.
+Failed startup retires that session's countdown; explicit recovery and clock
+movement allow the replacement session's normal countdown.
 Back/Watch Credits still cancels it, and native completion retires the old
 countdown. The saved Countdown/After credits/Off modes are unchanged.
 

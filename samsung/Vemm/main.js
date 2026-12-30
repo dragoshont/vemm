@@ -5525,7 +5525,7 @@
                 };
                 label();
                 tick = setInterval(function () {
-                    if (!player || player !== ownPlayer || playerClosing || skip.control !== control) {
+                    if (!player || player !== ownPlayer || playerClosing || startup.failed || skip.control !== control) {
                         clearInterval(tick); return;
                     }
                     if (hudBuffering || playerWaiting() || wantsPause() || player.snapshot().state !== "playing") { return; }

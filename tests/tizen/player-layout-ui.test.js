@@ -649,6 +649,47 @@ async function startupRecoveryRespectsMovementAndPause() {
     } finally { app.dom.window.close(); }
 }
 
+async function failedStartupRetiresCreditsCountdown() {
+    var app = playerFixture({
+        markers: [{ type: "credits", startTimeOffset: 44000, endTimeOffset: 60000, final: true }]
+    });
+    try {
+        await app.settle();
+        app.callbacks.avplay.onEvent({ type: "time", position: 45000, duration: item.duration });
+        await app.settle();
+        assert(app.document.querySelector(".up-next-countdown"), "Valid final credits retain the existing countdown");
+        var oldTick = app.timers.filter(function (timer) {
+            return timer.interval && timer.delay === 1000 && timer.callback;
+        })[0].callback;
+        app.runTimers(25000);
+        await app.settle();
+        var failure = app.document.getElementById("playback-error");
+        assert(failure, "A stationary clock at valid credits still reaches explicit startup recovery");
+        for (var second = 0; second < 10; second += 1) { app.runTimers(1000); }
+        await app.settle();
+        assert.strictEqual(app.stops(), 0, "Failed startup must not release automatic credits completion");
+        assert.strictEqual(app.starts(), 1, "Failed startup cannot automatically retry or start a successor");
+        assert.strictEqual(app.document.getElementById("playback-error"), failure);
+
+        app.click("Retry playback");
+        await app.settle();
+        assert.strictEqual(app.stops(), 1, "Only explicit Retry tears down the failed session");
+        assert.strictEqual(app.starts(), 2);
+        oldTick();
+        app.callbacks.avplay.onEvent({ type: "time", position: 45000, duration: item.duration });
+        for (second = 0; second < 10; second += 1) { app.runTimers(1000); }
+        assert.strictEqual(app.stops(), 1, "The new startup holds its countdown until movement");
+        app.callbacks.avplay.onEvent({ type: "time", position: 45500, duration: item.duration });
+        app.runTimers(25000);
+        assert(!app.document.getElementById("playback-error"), "Movement retires the replacement startup deadline");
+        for (second = 0; second < 9; second += 1) { app.runTimers(1000); }
+        assert.strictEqual(app.stops(), 1, "The replacement keeps its full normal countdown");
+        app.runTimers(1000);
+        await app.settle();
+        assert.strictEqual(app.stops(), 2, "Normal countdown completion remains available after explicit recovery and movement");
+    } finally { app.dom.window.close(); }
+}
+
 async function startupRecoveryIgnoresRetiredCallbacks() {
     for (var action of ["stop", "error", "ended", "hidden", "pagehide"]) {
         var app = playerFixture({ markers: [] });
@@ -1612,6 +1653,7 @@ async function run() {
     await creditsCountdownWaitsForBuffering();
     await stationaryStartupHasBoundedRecovery();
     await startupRecoveryRespectsMovementAndPause();
+    await failedStartupRetiresCreditsCountdown();
     await startupRecoveryIgnoresRetiredCallbacks();
     await timingStatsAndErrors();
     await subtitleTimingUsesTrackBounds();
