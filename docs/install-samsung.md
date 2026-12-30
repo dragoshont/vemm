@@ -1,26 +1,41 @@
 # Install Vemm for Samsung Tizen
 
 The published [0.2.0 prerelease](https://github.com/dragoshont/vemm/releases/tag/v0.2.0)
-is historical. Public 0.3.2 is being prepared; its final signed artifact and
-checksum must be verified before installation. The
+is historical. **[0.3.2 is source-only](https://github.com/dragoshont/vemm/releases/tag/v0.3.2):
+no signed WGT is offered. Source/unsigned output is not installable.** The
 [canonical releases page](https://github.com/dragoshont/vemm/releases) is the
 only Vemm release source. No Samsung Store approval is implied;
 source readiness is not signed-package or TV acceptance.
 
-## Public 0.3.2: required one-time reinstall
+## Build and sign 0.3.2 for your own TV
 
-The original signing-author password is unavailable. Public 0.3.2 will use a
-new permanent public signing author through the existing GitHub Actions
-release workflow. **Existing Vemm installations signed by the original author
-must be uninstalled and public 0.3.2 reinstalled. An in-place update will not
-work across this author change.** Settings and saved sign-in may be lost;
+Use reviewed source commit `26cd06139770e0f3710eef4bc1028e95e36feff7` and
+its complete-source archive/checksum. The source manifest placeholder is
+versioned through the normal packaging stage, not by substituting later
+helper/feature source.
+
+Use Tizen Studio with the TV SDK and Samsung Certificate Extension. In
+**Tools > Certificate Manager**, choose **Samsung > TV**, sign in using
+your own Samsung Developer account and select/create the appropriate TV
+author/distributor profile for your own target DUID. Select that profile,
+package the Web project and use the normal Device Manager/Run workflow.
+Follow Samsung's [certificate instructions](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html)
+and [TV setup instructions](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html).
+Keep passwords, private certificate containers, accounts and DUIDs private;
+do not upload them to this repository. A generic SDK distributor is not a
+promised substitute for the official Samsung TV route.
+
+**If the newly signed package changes an existing Vemm installation's author,
+uninstall and reinstall it; an in-place update will not work across that
+author change.** Settings and saved sign-in may be lost;
 expect to reconfigure and relink Plex. Fresh installs are unaffected by this
 migration.
 
-Use the final verified release instructions when the artifact is available.
+Downloading source alone does not require uninstalling anything.
 This documentation does not authorize an agent to uninstall, reset or operate
-on a TV. The preserved private test packages remain signed by the original
-author and are not the new public package.
+on a TV. The preserved private test packages are not public downloads. Generic signed
+candidates failed installation; a later device-bound private install/launch
+does not establish full playback or universal public-package acceptance.
 
 Intermittent 2017/Tizen 3 playback and seek crashes remain under investigation.
 The earlier narrow UE55MU6172 journey is not an all-regressions-fixed claim.

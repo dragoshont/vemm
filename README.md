@@ -26,18 +26,27 @@ The implementation uses **Tizen Web APIs, HTML/CSS/JavaScript and Samsung AVPlay
 ## Release status and installation identity
 
 The published [Vemm 0.2.0 prerelease](https://github.com/dragoshont/vemm/releases/tag/v0.2.0)
-remains available. **Public 0.3.2 is being prepared; use only verified assets
-from the canonical release.**
+remains historical. **[Vemm 0.3.2 is source-only](https://github.com/dragoshont/vemm/releases/tag/v0.3.2):
+no signed WGT is offered. Source and unsigned build output are not installable;
+Samsung TV signing is required.** Use the exact reviewed source commit
+`26cd06139770e0f3710eef4bc1028e95e36feff7` and matching archive/checksum.
 
-**One-time 0.3.2 signing-author migration:** the public release will use a new
-permanent signing author because the original author's signing password is
-unavailable. **Existing Vemm users must uninstall and reinstall public 0.3.2;
-an in-place update from the original author will not work.** Uninstalling may
+Build/sign for your own TV with the official Samsung TV SDK:
+**Tizen Studio > Tools > Certificate Manager > Samsung > TV**, your own
+account and appropriate author/distributor profile for your TV DUID. Keep
+passwords, certificates and DUIDs private. Follow the
+[installation guide](docs/install-samsung.md).
+
+**If you change an existing Vemm installation's signing author, you must
+uninstall and reinstall the newly signed package; an in-place update from
+the old author will not work.** Uninstalling may
 erase settings and saved sign-in, so expect to reconfigure and relink Plex.
 Fresh installations are unaffected by this author-change migration. This is
-an explicit migration requirement, not permission for automated TV uninstall
-or reset. Public signing is through the existing GitHub Actions workflow,
-not a local PC release-signing route; artifact verification is pending.
+author-change requirement, not permission for automated TV uninstall/reset.
+Downloading source alone does not require uninstalling anything. Generic
+signed candidates failed native installation and are not published as
+working installers. A device-bound private Q80C install/launch is not a
+public installer or current full Plex playback acceptance.
 
 **Known issue:** intermittent playback/seek crashes on 2017/Tizen 3 TVs remain
 under investigation. A successful earlier UE55MU6172 resume/seek/Back journey
