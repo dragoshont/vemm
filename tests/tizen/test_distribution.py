@@ -28,6 +28,34 @@ ci_unsigned = load("vemm_ci_unsigned", ROOT / "tools/tizen/ci-unsigned.py")
 
 
 class DistributionTests(unittest.TestCase):
+    def test_unsigned_versions_bind_only_the_two_reviewed_products(self):
+        self.assertEqual(ci_unsigned.reviewed_source("0.3.2"),
+                         ("26cd06139770e0f3710eef4bc1028e95e36feff7",
+                          "49e5c833a9fa65163bcf603be2afcc5d1ef236dd"))
+        self.assertEqual(ci_unsigned.reviewed_source("0.3.4"),
+                         ("126ba0f8fdf6ffd6c2dd443e23751fb6aa5a56ac",
+                          "314ca36c7942541b931c8c99130bd373fd0a80bd"))
+        for value in ("0.3.3", "0.3.5", "main", "0.3.4; echo synthetic"):
+            with self.subTest(version=value):
+                with self.assertRaisesRegex(ValueError, "fixed reviewed source"):
+                    ci_unsigned.reviewed_source(value)
+        workflow = (ROOT / ".github/workflows/samsung.yml").read_text().split("\n  unsigned:\n")[1]
+        self.assertIn('contains(fromJSON(\'["0.3.2","0.3.4"]\'), inputs.unsigned_version)', workflow)
+        self.assertIn("Vemm-source-${{ env.REVIEWED_SOURCE }}.zip.sha256", workflow)
+        self.assertIn('ci-unsigned.py --version "$UNSIGNED_VERSION"', workflow)
+        self.assertNotIn("inputs.source", workflow)
+        self.assertNotIn("secrets.", workflow)
+
+    def test_public_source_archive_inventory_rejects_private_signing_artifacts(self):
+        ci_unsigned.verify_public_source_paths(
+            ["samsung/Vemm/main.js", ".github/workflows/samsung.yml", "samsung/build.py", "LICENSE"])
+        for path in ("private/author.p12", "private/author.pw", "certificate.crt", "private.key",
+                     "device-profile.xml", "profile/profiles.xml", "author-signature.xml",
+                     "signature1.xml", "Vemm-0.3.4.wgt", "household.wgt.age"):
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ValueError, "private signing or package artifact"):
+                    ci_unsigned.verify_public_source_paths(["LICENSE", path])
+
     def test_private_distributor_scope_is_pinned_without_modern_fallback(self):
         modern = "5c350a153c07b2092ebfe4273e73e1b4c8f84efda9ae38f273a122e8731fa5f4"
         mu = "f58f584277d4b39a56ef1fe260d40a18acaab7e1919aa6dce8cfef7b9a8b09a4"

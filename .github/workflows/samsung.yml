@@ -29,7 +29,7 @@ on:
         options: [modern_pair, mu6172]
         default: modern_pair
       unsigned_version:
-        description: 'Public SIGN BEFORE INSTALL prebuilt (0.3.2 only; no signing inputs)'
+        description: 'Public SIGN BEFORE INSTALL prebuilt (0.3.2 or 0.3.4; no signing inputs)'
         type: string
         default: ''
 
@@ -163,7 +163,7 @@ jobs:
           if-no-files-found: error
 
   unsigned:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.unsigned_version == '0.3.2' && inputs.sign_version == '' && !inputs.household_private
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && contains(fromJSON('["0.3.2","0.3.4"]'), inputs.unsigned_version) && inputs.sign_version == '' && !inputs.household_private
     needs: host
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -171,7 +171,9 @@ jobs:
       contents: read
     env:
       TIZEN_VERSION: '6.0'
-      REVIEWED_SOURCE: '26cd06139770e0f3710eef4bc1028e95e36feff7'
+      REVIEWED_SOURCE: ${{ inputs.unsigned_version == '0.3.4' && '126ba0f8fdf6ffd6c2dd443e23751fb6aa5a56ac' || '26cd06139770e0f3710eef4bc1028e95e36feff7' }}
+      REVIEWED_TREE: ${{ inputs.unsigned_version == '0.3.4' && '314ca36c7942541b931c8c99130bd373fd0a80bd' || '49e5c833a9fa65163bcf603be2afcc5d1ef236dd' }}
+      UNSIGNED_VERSION: ${{ inputs.unsigned_version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -185,7 +187,7 @@ jobs:
       - name: Verify reviewed source identity
         run: |
           test "$(git -C reviewed-source rev-parse HEAD)" = "$REVIEWED_SOURCE"
-          test "$(git -C reviewed-source rev-parse 'HEAD^{tree}')" = 49e5c833a9fa65163bcf603be2afcc5d1ef236dd
+          test "$(git -C reviewed-source rev-parse 'HEAD^{tree}')" = "$REVIEWED_TREE"
       - name: Install a fresh unsigned-only SDK
         run: |
           curl -fsSL --connect-timeout 20 --max-time 600 --retry 3 --retry-delay 5 -o /tmp/web-cli.bin "https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_VERSION}/web-cli_Tizen_Studio_${TIZEN_VERSION}_ubuntu-64.bin"
@@ -195,15 +197,17 @@ jobs:
           grep -q '^TIZEN_SDK_DATA_PATH=' "$HOME/tizen-studio/sdk.info" \
             || echo "TIZEN_SDK_DATA_PATH=$HOME/tizen-studio-data" >> "$HOME/tizen-studio/sdk.info"
       - name: Build unsigned from reviewed source
-        run: python3 tools/tizen/ci-build.py 0.3.2 --source-root reviewed-source
+        run: python3 tools/tizen/ci-build.py "$UNSIGNED_VERSION" --source-root reviewed-source
       - name: Export only verified ready-to-sign product files
-        run: python3 tools/tizen/ci-unsigned.py --source-root reviewed-source --compiled-stage "$RUNNER_TEMP/vemm-unsigned-output" --output "$RUNNER_TEMP/vemm-public-unsigned"
+        run: python3 tools/tizen/ci-unsigned.py --version "$UNSIGNED_VERSION" --source-root reviewed-source --compiled-stage "$RUNNER_TEMP/vemm-unsigned-output" --output "$RUNNER_TEMP/vemm-public-unsigned"
       - name: Upload public SIGN BEFORE INSTALL prebuilt only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Vemm-0.3.2-SIGN-BEFORE-INSTALL
+          name: Vemm-${{ inputs.unsigned_version }}-SIGN-BEFORE-INSTALL
           path: |
-            ${{ runner.temp }}/vemm-public-unsigned/Vemm-0.3.2-SIGN-BEFORE-INSTALL.zip
-            ${{ runner.temp }}/vemm-public-unsigned/Vemm-0.3.2-SIGN-BEFORE-INSTALL.zip.sha256
-            ${{ runner.temp }}/vemm-public-unsigned/Vemm-0.3.2-unsigned-provenance.json
+            ${{ runner.temp }}/vemm-public-unsigned/Vemm-${{ inputs.unsigned_version }}-SIGN-BEFORE-INSTALL.zip
+            ${{ runner.temp }}/vemm-public-unsigned/Vemm-${{ inputs.unsigned_version }}-SIGN-BEFORE-INSTALL.zip.sha256
+            ${{ runner.temp }}/vemm-public-unsigned/Vemm-${{ inputs.unsigned_version }}-unsigned-provenance.json
+            ${{ runner.temp }}/vemm-public-unsigned/Vemm-source-${{ env.REVIEWED_SOURCE }}.zip
+            ${{ runner.temp }}/vemm-public-unsigned/Vemm-source-${{ env.REVIEWED_SOURCE }}.zip.sha256
           if-no-files-found: error

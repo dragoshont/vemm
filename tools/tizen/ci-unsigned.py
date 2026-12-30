@@ -11,10 +11,16 @@ import tempfile
 import zipfile
 
 
-SOURCE = "26cd06139770e0f3710eef4bc1028e95e36feff7"
-TREE = "49e5c833a9fa65163bcf603be2afcc5d1ef236dd"
-VERSION = "0.3.2"
-NAME = "Vemm-" + VERSION + "-SIGN-BEFORE-INSTALL"
+REVIEWED_VERSIONS = {
+    "0.3.2": ("26cd06139770e0f3710eef4bc1028e95e36feff7", "49e5c833a9fa65163bcf603be2afcc5d1ef236dd"),
+    "0.3.4": ("126ba0f8fdf6ffd6c2dd443e23751fb6aa5a56ac", "314ca36c7942541b931c8c99130bd373fd0a80bd"),
+}
+
+
+def reviewed_source(version):
+    if version not in REVIEWED_VERSIONS:
+        raise ValueError("Unsigned version has no fixed reviewed source")
+    return REVIEWED_VERSIONS[version]
 
 
 def require_context(environment):
@@ -40,47 +46,73 @@ def verify_payload(compiled, expected):
             raise ValueError("SDK output differs from the exact reviewed product/legal payload")
 
 
-def export(source, compiled, output):
+def verify_public_source_paths(paths):
+    for path in paths:
+        name = Path(path)
+        if (name.suffix.lower() in (".p12", ".pfx", ".pem", ".key", ".cer", ".crt", ".pw", ".wgt", ".age")
+                or name.name in ("device-profile.xml", "profiles.xml", "author-signature.xml", "signature1.xml")):
+            raise ValueError("Complete public source contains a private signing or package artifact")
+
+
+def export(source, compiled, output, version="0.3.2"):
+    source_sha, source_tree = reviewed_source(version)
+    name = "Vemm-" + version + "-SIGN-BEFORE-INSTALL"
     source = source.resolve()
     revision = subprocess.check_output(
         ["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
     tree = subprocess.check_output(
         ["git", "-C", str(source), "rev-parse", "HEAD^{tree}"], text=True).strip()
-    if revision != SOURCE or tree != TREE:
+    if revision != source_sha or tree != source_tree:
         raise ValueError("Unsigned payload source is not the exact reviewed revision and tree")
     if subprocess.check_output(
             ["git", "-C", str(source), "status", "--porcelain", "--untracked-files=all"]):
         raise ValueError("Reviewed source checkout must remain clean")
+    tracked_source = subprocess.check_output(
+        ["git", "-C", str(source), "ls-tree", "-r", "--name-only", "HEAD"], text=True).splitlines()
+    verify_public_source_paths(tracked_source)
     spec = importlib.util.spec_from_file_location("vemm_unsigned_build", source / "samsung/build.py")
     build = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build)
     with tempfile.TemporaryDirectory(prefix="vemm-unsigned-inventory-") as directory:
         stage = Path(directory) / "app"
-        build.stage(stage, VERSION)
+        build.stage(stage, version)
         expected = {p.relative_to(stage).as_posix(): p.read_bytes()
                     for p in stage.rglob("*") if p.is_file()}
     verify_payload(compiled, expected)
     output.mkdir(parents=True, exist_ok=True)
-    archive = output / (NAME + ".zip")
+    archive = output / (name + ".zip")
     with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as package:
-        for name in sorted(expected):
-            entry = zipfile.ZipInfo(NAME + "/" + name, (2026, 12, 30, 0, 0, 0))
+        for path in sorted(expected):
+            entry = zipfile.ZipInfo(name + "/" + path, (2026, 12, 30, 0, 0, 0))
             entry.compress_type = zipfile.ZIP_DEFLATED
             entry.external_attr = 0o100644 << 16
-            package.writestr(entry, (compiled / name).read_bytes())
+            package.writestr(entry, (compiled / path).read_bytes())
     with zipfile.ZipFile(archive) as package:
-        if set(package.namelist()) != {NAME + "/" + name for name in expected}:
+        if set(package.namelist()) != {name + "/" + path for path in expected}:
             raise ValueError("Prebuilt archive inventory differs from the exact product allowlist")
-        for name, value in expected.items():
-            if package.read(NAME + "/" + name) != value:
+        for path, value in expected.items():
+            if package.read(name + "/" + path) != value:
                 raise ValueError("Prebuilt archive changed an approved product/legal entry")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix(".zip.sha256").write_text(digest + "  " + archive.name + "\n")
+    source_spec = importlib.util.spec_from_file_location(
+        "vemm_unsigned_source", source / "samsung/source_bundle.py")
+    source_bundle = importlib.util.module_from_spec(source_spec)
+    source_spec.loader.exec_module(source_bundle)
+    complete_source = source_bundle.create(output, source)
+    with zipfile.ZipFile(complete_source) as package:
+        prefix = "Vemm-source-" + source_sha + "/"
+        actual = {path for path in package.namelist() if not path.endswith("/")}
+        if actual != {prefix + path for path in tracked_source}:
+            raise ValueError("Complete source archive differs from the reviewed tracked-source inventory")
     provenance = {
         "label": "SIGN BEFORE INSTALL - not a ready-to-install WGT",
-        "version": VERSION,
-        "product_source_commit": SOURCE,
-        "product_source_tree": TREE,
+        "version": version,
+        "product_source_commit": source_sha,
+        "product_source_tree": source_tree,
+        "complete_product_source_archive": complete_source.name,
+        "complete_product_source_sha256": hashlib.sha256(complete_source.read_bytes()).hexdigest(),
+        "source_version_staging": "config.xml stamped to " + version + "; all other product/legal bytes unchanged",
         "CI_helper_commit": os.environ.get("GITHUB_SHA"),
         "CI_run_id": os.environ.get("GITHUB_RUN_ID"),
         "SDK": "Tizen Studio Web CLI 6.0",
@@ -95,7 +127,7 @@ def export(source, compiled, output):
         "user_signing_required": True,
         "device_install_or_runtime_acceptance": False,
     }
-    (output / ("Vemm-" + VERSION + "-unsigned-provenance.json")).write_text(
+    (output / ("Vemm-" + version + "-unsigned-provenance.json")).write_text(
         json.dumps(provenance, indent=2) + "\n")
     print(json.dumps({key: value for key, value in provenance.items() if key != "payload_sha256"}))
     return archive
@@ -103,12 +135,13 @@ def export(source, compiled, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", choices=tuple(REVIEWED_VERSIONS), default="0.3.2")
     parser.add_argument("--source-root", type=Path, required=True)
     parser.add_argument("--compiled-stage", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     require_context(os.environ)
-    export(args.source_root, args.compiled_stage, args.output)
+    export(args.source_root, args.compiled_stage, args.output, args.version)
 
 
 if __name__ == "__main__":
