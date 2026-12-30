@@ -29,7 +29,7 @@ on:
         options: [modern_pair, mu6172]
         default: modern_pair
       unsigned_version:
-        description: 'Public SIGN BEFORE INSTALL prebuilt (0.3.2 or 0.3.4; no signing inputs)'
+        description: 'Public SIGN BEFORE INSTALL prebuilt (0.3.2, 0.3.4 or 0.3.5; no signing inputs)'
         type: string
         default: ''
 
@@ -163,7 +163,7 @@ jobs:
           if-no-files-found: error
 
   unsigned:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && contains(fromJSON('["0.3.2","0.3.4"]'), inputs.unsigned_version) && inputs.sign_version == '' && !inputs.household_private
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && contains(fromJSON('["0.3.2","0.3.4","0.3.5"]'), inputs.unsigned_version) && inputs.sign_version == '' && !inputs.household_private
     needs: host
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -171,8 +171,8 @@ jobs:
       contents: read
     env:
       TIZEN_VERSION: '6.0'
-      REVIEWED_SOURCE: ${{ inputs.unsigned_version == '0.3.4' && '126ba0f8fdf6ffd6c2dd443e23751fb6aa5a56ac' || '26cd06139770e0f3710eef4bc1028e95e36feff7' }}
-      REVIEWED_TREE: ${{ inputs.unsigned_version == '0.3.4' && '314ca36c7942541b931c8c99130bd373fd0a80bd' || '49e5c833a9fa65163bcf603be2afcc5d1ef236dd' }}
+      REVIEWED_SOURCE: ${{ inputs.unsigned_version == '0.3.5' && '641225a053d8cf711f577da946da64e458d814bd' || inputs.unsigned_version == '0.3.4' && '126ba0f8fdf6ffd6c2dd443e23751fb6aa5a56ac' || '26cd06139770e0f3710eef4bc1028e95e36feff7' }}
+      REVIEWED_TREE: ${{ inputs.unsigned_version == '0.3.5' && '99758d6dc8b4740f8b3f9b0df458dea910916ca4' || inputs.unsigned_version == '0.3.4' && '314ca36c7942541b931c8c99130bd373fd0a80bd' || '49e5c833a9fa65163bcf603be2afcc5d1ef236dd' }}
       UNSIGNED_VERSION: ${{ inputs.unsigned_version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -14,6 +14,7 @@ import zipfile
 REVIEWED_VERSIONS = {
     "0.3.2": ("26cd06139770e0f3710eef4bc1028e95e36feff7", "49e5c833a9fa65163bcf603be2afcc5d1ef236dd"),
     "0.3.4": ("126ba0f8fdf6ffd6c2dd443e23751fb6aa5a56ac", "314ca36c7942541b931c8c99130bd373fd0a80bd"),
+    "0.3.5": ("641225a053d8cf711f577da946da64e458d814bd", "99758d6dc8b4740f8b3f9b0df458dea910916ca4"),
 }
 
 

@@ -28,19 +28,22 @@ ci_unsigned = load("vemm_ci_unsigned", ROOT / "tools/tizen/ci-unsigned.py")
 
 
 class DistributionTests(unittest.TestCase):
-    def test_unsigned_versions_bind_only_the_two_reviewed_products(self):
+    def test_unsigned_versions_bind_only_reviewed_products(self):
         self.assertEqual(ci_unsigned.reviewed_source("0.3.2"),
                          ("26cd06139770e0f3710eef4bc1028e95e36feff7",
                           "49e5c833a9fa65163bcf603be2afcc5d1ef236dd"))
         self.assertEqual(ci_unsigned.reviewed_source("0.3.4"),
                          ("126ba0f8fdf6ffd6c2dd443e23751fb6aa5a56ac",
                           "314ca36c7942541b931c8c99130bd373fd0a80bd"))
-        for value in ("0.3.3", "0.3.5", "main", "0.3.4; echo synthetic"):
+        self.assertEqual(ci_unsigned.reviewed_source("0.3.5"),
+                         ("641225a053d8cf711f577da946da64e458d814bd",
+                          "99758d6dc8b4740f8b3f9b0df458dea910916ca4"))
+        for value in ("0.3.3", "0.3.6", "main", "0.3.4; echo synthetic"):
             with self.subTest(version=value):
                 with self.assertRaisesRegex(ValueError, "fixed reviewed source"):
                     ci_unsigned.reviewed_source(value)
         workflow = (ROOT / ".github/workflows/samsung.yml").read_text().split("\n  unsigned:\n")[1]
-        self.assertIn('contains(fromJSON(\'["0.3.2","0.3.4"]\'), inputs.unsigned_version)', workflow)
+        self.assertIn('contains(fromJSON(\'["0.3.2","0.3.4","0.3.5"]\'), inputs.unsigned_version)', workflow)
         self.assertIn("Vemm-source-${{ env.REVIEWED_SOURCE }}.zip.sha256", workflow)
         self.assertIn('ci-unsigned.py --version "$UNSIGNED_VERSION"', workflow)
         self.assertNotIn("inputs.source", workflow)
