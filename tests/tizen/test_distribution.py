@@ -28,6 +28,30 @@ ci_unsigned = load("vemm_ci_unsigned", ROOT / "tools/tizen/ci-unsigned.py")
 
 
 class DistributionTests(unittest.TestCase):
+    def test_plain_unsigned_wgt_has_root_config_exact_bytes_and_no_signing_material(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage = root / "app"
+            build.stage(stage, "0.3.6")
+            payload = {p.relative_to(stage).as_posix(): p.read_bytes()
+                       for p in stage.rglob("*") if p.is_file()}
+            target, digest = ci_unsigned.write_plain_unsigned_wgt(root, payload, "0.3.6")
+            with zipfile.ZipFile(target) as widget:
+                self.assertEqual(len(widget.namelist()), 64)
+                self.assertEqual(set(widget.namelist()), set(payload))
+                self.assertIn("config.xml", widget.namelist())
+                self.assertIsNone(widget.testzip())
+                for name, data in payload.items():
+                    self.assertEqual(widget.read(name), data)
+            self.assertEqual(target.with_suffix(".wgt.sha256").read_text(),
+                             hashlib.sha256(target.read_bytes()).hexdigest() + "  Vemm-0.3.6.wgt\n")
+            self.assertEqual(digest, hashlib.sha256(target.read_bytes()).hexdigest())
+            for bad in ("author-signature.xml", "signature1.xml", "private.p12", "../escape.js"):
+                with self.subTest(path=bad), self.assertRaises(ValueError):
+                    ci_unsigned.write_plain_unsigned_wgt(root, dict(payload, **{bad: b"synthetic"}), "0.3.6")
+            with self.assertRaisesRegex(ValueError, "identity or version"):
+                ci_unsigned.write_plain_unsigned_wgt(root, payload, "0.3.5")
+
     def test_unsigned_versions_bind_only_reviewed_products(self):
         self.assertEqual(ci_unsigned.reviewed_source("0.3.2"),
                          ("26cd06139770e0f3710eef4bc1028e95e36feff7",
