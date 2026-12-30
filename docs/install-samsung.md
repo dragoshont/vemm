@@ -73,7 +73,7 @@ Device Manager or the saved profile directory containing `device-profile.xml`:
 tizen install-permit -s TV_SERIAL -- PROFILE_DIRECTORY
 ```
 
-Verify the exact target and require the literal **`InstallPermitted`**
+Verify the exact target and require the literal **`Install Permitted`**
 response. Keep the profile directory private. Native error118 is generic,
 not proof that permission is missing; a permit pass is not an install pass.
 

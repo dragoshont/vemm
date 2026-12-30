@@ -73,7 +73,7 @@ serial number, IP address or account name in a commit, issue or screenshot.
    tizen install-permit -s TV_SERIAL -- PROFILE_DIRECTORY
    ```
    Bind the directory to the verified exact target and require the literal
-   successful response **`InstallPermitted`**, not exit status alone. Keep this
+   successful response **`Install Permitted`**, not exit status alone. Keep this
    directory private. Error118 is generic: check the actual native reason,
    signing chain/author, target coverage, manifest and permit independently.
    A successful permit does not prove installation or playback.
@@ -86,8 +86,9 @@ Official private TV packages/certificates and their target lists remain private.
 
 ### Certificate Manager hangs after device selection or sign-in
 
-A witnessed UI-event-thread hang involved `SdbHelperPlatformInfo` refreshing
-the sign-in dialog. Preserve the selected connected row and issued author/
+A witnessed UI-event-thread hang involved `SdbHelper.readSdbResponse` through
+`PlatformInfo`/`DeviceInfoManager` during a `SigninDialog` UI refresh.
+Preserve the selected connected row and issued author/
 distributor outputs first. After the row is acknowledged, release **only this
 operation's positively owned temporary SDB connection** before Next/callback
 if needed to avoid that refresh. Never disconnect an unknown serial or restart
