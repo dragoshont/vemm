@@ -140,6 +140,10 @@
   },
   "Playback failed. Stop and retry.": { "es": "Error de reproducción. Detén y vuelve a intentarlo.", "be": "Не ўдалося прайграць. Спыніце і паспрабуйце зноў." },
   "Playback problem": { "es": "Problema de reproducción", "be": "Праблема прайгравання" },
+  "Playback did not advance after starting. Stop and retry this title.": {
+    "es": "La reproducción no avanzó después de empezar. Detén y vuelve a intentar este título.",
+    "be": "Прайграванне не рушыла пасля запуску. Спыніце і паспрабуйце гэты матэрыял зноў."
+  },
   "Retry playback": { "es": "Reintentar reproducción", "be": "Паўтарыць прайграванне" },
   "Restart": { "es": "Reiniciar", "be": "Пачаць нанова" },
   "Stop playback": { "es": "Detener reproducción", "be": "Спыніць прайграванне" },

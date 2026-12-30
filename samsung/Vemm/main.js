@@ -92,6 +92,8 @@
     // then only records what to do once it moves (true pause, false play, null nothing asked; applyWantedPause).
     var pauseWanted = null;
     var playerStarting = false;
+    var playerStartupTimer = null;
+    var refreshPlayerStartup = null;
     // Waiting for the server: `reconnect` after AVPlay lost the stream (reconnectPlayer), `stall` while it only
     // buffers (watchStall). reconnectOpens counts reopens since playback last played on; reconnectFrom is where
     // the latest one began; reconnectResume marks the next startPlayer as such a reopen.
@@ -4355,6 +4357,8 @@
     }
 
     function showPlayerError(error) {
+        cancelStartupTimer();
+        refreshPlayerStartup = null;
         dropStill();
         cancelReconnect();
         keepScreenAwake(false);
@@ -4620,7 +4624,12 @@
         if (hudTimer !== null) { clearTimeout(hudTimer); hudTimer = null; }
     }
 
+    function cancelStartupTimer() {
+        if (playerStartupTimer !== null) { clearTimeout(playerStartupTimer); playerStartupTimer = null; }
+    }
+
     function showHud() {
+        if (refreshPlayerStartup) { refreshPlayerStartup(); }
         cancelHudTimer();
         // The end time moves while paused or stalled, so it is recomputed whenever the HUD shows.
         if (player && !playerClosing) { updatePlayerClocks(playerPosition, playerDuration); }
@@ -5361,6 +5370,8 @@
         setStatus("");
         hudBuffering = false;
         playerStarting = true;
+        cancelStartupTimer();
+        refreshPlayerStartup = null;
         pauseWanted = trackOptions && trackOptions.paused ? true : null;
         // A spinner, not a percent, until the picture moves: AVPlay reports one fill while it
         // prepares and another after the resume seek, so a percent jumped and then stalled.
@@ -5540,10 +5551,12 @@
         };
         // Start-up lasts until the picture moves; the spinner (and the page Play was pressed on) stays up all through
         // it, also once the buffer is full: a 2018 TV's clock started up to 0.25 s after that.
-        var startup = { started: false, done: false, advanced: false, position: null };
+        var startup = { started: false, done: false, failed: false, advanced: false, position: null, generation: viewGeneration };
         function endStartup() {
             if (startup.done) { return; }
             startup.done = true;
+            cancelStartupTimer();
+            refreshPlayerStartup = null;
             playerStarting = false;
             showReconnecting(false);
             if (previewThumbs) { previewThumbs.load(); }
@@ -5552,10 +5565,33 @@
             applyWantedPause();
         }
         var ownPlayer;
+        refreshPlayerStartup = function () {
+            if (player !== ownPlayer || playerClosing || startup.generation !== viewGeneration ||
+                    startup.done || startup.failed || !startup.started ||
+                    wantsPause() || ownPlayer.snapshot().state !== "playing" ||
+                    seekOwner === ownPlayer && seekInFlight !== null) {
+                cancelStartupTimer();
+                return;
+            }
+            if (playerStartupTimer !== null) { return; }
+            // Preparation has its own 25 s budget; a successful start must not wait forever for its first advance.
+            var guard = setTimeout(function () {
+                if (playerStartupTimer !== guard) { return; }
+                playerStartupTimer = null;
+                if (player !== ownPlayer || playerClosing || startup.generation !== viewGeneration ||
+                        startup.done || startup.failed) { return; }
+                if (wantsPause() || ownPlayer.snapshot().state !== "playing" ||
+                        seekOwner === ownPlayer && seekInFlight !== null) { return; }
+                startup.failed = true;
+                playerStarting = false;
+                showPlayerError(new Error("Playback did not advance after starting. Stop and retry this title."));
+            }, 25000);
+            playerStartupTimer = guard;
+        };
         try {
             pipeline = pipeline || playbackPipeline(item, client, playerSettings);
             pipeline.relay.adapter = function (event) {
-                if (!player || player !== ownPlayer || playerClosing) { return; }
+                if (!player || player !== ownPlayer || playerClosing || startup.failed) { return; }
                 if (event.type === "time") {
                     // A jump onto a timed-out seek's target means it landed after all.
                     if (stalledSeek !== null && seekOwner === ownPlayer &&
@@ -5823,6 +5859,8 @@
         playerStop = stopping;
         playerClosing = true;
         playerStarting = false;
+        cancelStartupTimer();
+        refreshPlayerStartup = null;
         pauseWanted = null;
         cancelReconnect();
         cancelScrub();

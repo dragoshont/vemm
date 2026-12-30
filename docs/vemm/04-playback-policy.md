@@ -132,6 +132,13 @@ five-second deadline. Startup still waits for movement, with the existing
 buffer ring, stall/reconnect handling and buffer-size configuration unchanged.
 Clock motion does not prove a decoded picture or repair audio-only output.
 
+After a successful explicit start, the app uses the existing 25-second playback
+budget to bound waiting for an advancing clock. A stationary start, including
+a retained 99% buffer, shows the existing Retry/Stop recovery panel rather than
+an endless spinner. Wanted pause and pending startup/seek suspend that guard;
+movement, Stop, error, completion and replacement retire it. The deadline makes
+no native call or automatic retry and does not diagnose decoder output.
+
 Automatic intro/credits actions wait for an advancing clock after startup,
 without consuming a marker during prepare or a stationary/backward callback.
 A pending viewer pause takes precedence; the automatic marker remains available

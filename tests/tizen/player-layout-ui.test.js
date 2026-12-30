@@ -571,6 +571,130 @@ async function creditsCountdownWaitsForBuffering() {
     } finally { app.dom.window.close(); }
 }
 
+async function stationaryStartupHasBoundedRecovery() {
+    for (var buffering of [false, true]) {
+        var app = playerFixture({ markers: [] });
+        try {
+            await app.settle();
+            if (buffering) {
+                app.callbacks.avplay.onEvent({ type: "buffering", detail: true });
+                app.callbacks.avplay.onEvent({ type: "buffer-progress", detail: 99 });
+            }
+            app.callbacks.avplay.onEvent({ type: "time", position: 45000, duration: item.duration });
+            assert(!app.document.getElementById("playback-error"), "A stationary start remains loading within its playback budget");
+            app.runTimers(25000);
+            await app.settle();
+            var failure = app.document.getElementById("playback-error");
+            assert(failure && /did not advance after starting/.test(failure.textContent),
+                "A non-advancing start must fail visibly, including a native 99% buffer stall");
+            assert(app.findButton("Retry playback") && app.findButton("Stop playback"));
+            assert(!app.document.getElementById("buffering-ring"), "The error must replace the indefinite spinner");
+            assert.strictEqual(app.stops(), 0, "The startup deadline does not call native teardown or retry automatically");
+            assert.strictEqual(app.starts(), 1);
+            app.callbacks.avplay.onEvent({ type: "time", position: 56000, duration: item.duration });
+            app.callbacks.avplay.onEvent({ type: "buffering", detail: false });
+            assert.strictEqual(app.document.getElementById("playback-error"), failure,
+                "Late callbacks cannot revive a start already reported as failed");
+        } finally { app.dom.window.close(); }
+    }
+}
+
+async function startupRecoveryRespectsMovementAndPause() {
+    var app = playerFixture({ markers: [] });
+    try {
+        await app.settle();
+        app.callbacks.avplay.onEvent({ type: "time", position: 45500, duration: item.duration });
+        app.runTimers(25000);
+        assert(!app.document.getElementById("playback-error"), "An advancing start cancels the startup guard");
+    } finally { app.dom.window.close(); }
+
+    app = playerFixture({ markers: [] });
+    try {
+        await app.settle();
+        app.click("Pause / Play");
+        await app.settle();
+        app.runTimers(25000);
+        assert(!app.document.getElementById("playback-error"), "A legitimate pending pause is not a failed startup");
+        app.click("Pause / Play");
+        await app.settle();
+        assert(!app.document.getElementById("playback-error"));
+        app.runTimers(25000);
+        assert(app.document.getElementById("playback-error"), "Resuming intent receives a fresh bounded startup budget");
+    } finally { app.dom.window.close(); }
+
+    app = playerFixture({ markers: [], pendingStart: true });
+    try {
+        app.runTimers(25000);
+        assert(!app.document.getElementById("playback-error"), "The UI guard must not overlap an outstanding native preparation");
+        app.finishStart();
+        await app.settle();
+        app.callbacks.avplay.onEvent({ type: "time", position: 45500, duration: item.duration });
+        app.runTimers(25000);
+        assert(!app.document.getElementById("playback-error"));
+    } finally { app.dom.window.close(); }
+
+    app = playerFixture({ markers: [], holdSeeks: true });
+    try {
+        await app.settle();
+        var guard = app.timers.filter(function (entry) { return entry.delay === 25000 && entry.callback; })[0].callback;
+        app.callbacks.avplay.onEvent({ type: "time", position: 45500, duration: item.duration });
+        app.click("Forward 10 seconds");
+        app.runTimers(400);
+        await app.settle();
+        guard();
+        app.runTimers(25000);
+        assert(!app.document.getElementById("playback-error"), "A retired startup deadline cannot override an owned seek");
+        app.heldSeeks[0].resolve(55000);
+        await app.settle();
+    } finally { app.dom.window.close(); }
+}
+
+async function startupRecoveryIgnoresRetiredCallbacks() {
+    for (var action of ["stop", "error", "ended", "hidden", "pagehide"]) {
+        var app = playerFixture({ markers: [] });
+        try {
+            await app.settle();
+            var timer = app.timers.filter(function (entry) {
+                return entry.delay === 25000 && entry.callback;
+            })[0];
+            assert(timer, "The explicit playing start owns one finite guard");
+            var late = timer.callback;
+            if (action === "stop") {
+                app.click("More");
+                app.click("Stop and return to details");
+            } else if (action === "hidden") {
+                Object.defineProperty(app.document, "hidden", { configurable: true, value: true });
+                app.document.dispatchEvent(new app.window.Event("visibilitychange"));
+            } else if (action === "pagehide") {
+                app.window.dispatchEvent(new app.window.Event("pagehide"));
+            } else {
+                app.callbacks.avplay.onEvent(action === "error" ?
+                    { type: "error", detail: "Synthetic native failure" } : { type: "ended" });
+            }
+            await app.settle();
+            late();
+            await app.settle();
+            var failure = app.document.getElementById("playback-error");
+            assert(!failure || !/did not advance after starting/.test(failure.textContent),
+                "Stop, error and completion retire the preceding startup timeout");
+        } finally { app.dom.window.close(); }
+    }
+
+    var app = playerFixture({ markers: [] });
+    try {
+        await app.settle();
+        var late = app.timers.filter(function (entry) { return entry.delay === 25000 && entry.callback; })[0].callback;
+        app.callbacks.avplay.onEvent({ type: "error", detail: "Synthetic native failure" });
+        app.click("Retry playback");
+        await app.settle();
+        assert.strictEqual(app.starts(), 2, "Explicit Retry starts a fresh owned session");
+        late();
+        assert(!app.document.getElementById("playback-error"), "An old guard cannot fail the replacement");
+        app.runTimers(25000);
+        assert(app.document.getElementById("playback-error"), "The replacement retains its own startup deadline");
+    } finally { app.dom.window.close(); }
+}
+
 async function timingStatsAndErrors() {
     var app = playerFixture({ cues: [
         { start: 44000, end: 44999, text: "Earlier cue" },
@@ -1486,6 +1610,9 @@ async function run() {
     await creditsCountdownRespectsPause();
     await creditsCountdownRetiresOnBackAndCompletion();
     await creditsCountdownWaitsForBuffering();
+    await stationaryStartupHasBoundedRecovery();
+    await startupRecoveryRespectsMovementAndPause();
+    await startupRecoveryIgnoresRetiredCallbacks();
     await timingStatsAndErrors();
     await subtitleTimingUsesTrackBounds();
     await subtitleTimingZeroDetentAndTrackAvailability();
