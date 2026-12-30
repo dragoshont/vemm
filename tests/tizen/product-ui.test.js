@@ -15,7 +15,7 @@ var movie = {
         ] }] }]
 };
 var onDeck = Object.assign({}, movie, { ratingKey: "99", type: "episode", title: "Next episode", viewOffset: 20000 });
-async function run(seekBackCase, focusModel) {
+async function run(seekBackCase, focusModel, focusTizen) {
     var dom = new JSDOM(fs.readFileSync(path.join(app, "index.html"), "utf8"), {
         url: "https://app.synthetic.invalid", runScripts: "outside-only"
     });
@@ -92,6 +92,11 @@ async function run(seekBackCase, focusModel) {
         setSilentSubtitle: function (silent) { nativeCalls.push("silent:" + silent); }
     } };
     if (focusModel) {
+        if (focusTizen) {
+            Object.defineProperty(window.navigator, "userAgent", {
+                configurable: true, value: "Mozilla/5.0 (SMART-TV; Linux; Tizen " + focusTizen + ")"
+            });
+        }
         window.webapis.productinfo = focusModel === "missing-model" ? {} : {
             getModelCode: function () {
                 if (focusModel === "unavailable-model") { throw new Error("Synthetic model unavailable"); }
@@ -173,6 +178,11 @@ async function run(seekBackCase, focusModel) {
             json: function () { return Promise.resolve({ MediaContainer: container }); }
         });
     };
+    if (focusModel) {
+        ["js/model-register.js", "js/capabilities.js"].forEach(function (file) {
+            window.eval(fs.readFileSync(path.join(app, file), "utf8"));
+        });
+    }
     ["js/plex-api.js", "js/avplay.js", "js/playback.js", "js/subtitles.js", "js/preferences.js",
         "js/session.js", "js/recents.js", "js/home-hero.js", "js/item-menu.js", "js/skip-markers.js", "js/account-preferences.js", "js/file-info.js", "js/search-ui.js", "js/preload.js", "js/dev-mode.js", "js/reconnect.js", "js/track-memory.js", "js/ends-at.js", "js/i18n.js", "main.js"].forEach(function (file) {
         window.eval(fs.readFileSync(path.join(app, file), "utf8"));
@@ -254,14 +264,14 @@ async function run(seekBackCase, focusModel) {
         click("Connect");
         await settle();
         if (focusModel) {
-            var affected = ["QE55QN70FAUXXH", "QE65Q80CATXXH"].includes(focusModel);
+            var affected = focusTizen === "9.0" || focusTizen === "10.0";
             window.document.querySelector(".media-card").click(); await settle();
             var focusedPreloads = Array.from(preloadTimers.values());
             preloadTimers.clear();
             focusedPreloads.forEach(function (callback) { callback(); });
             await settle();
             assert.strictEqual(nativeCalls.includes("open"), !affected,
-                focusModel + ": only the two exact A/B targets suppress focus-triggered native preparation");
+                focusModel + " Tizen " + focusTizen + ": only known modern platforms suppress focus-triggered native preparation");
             assert.strictEqual(prepareCalls, affected ? 0 : 1, "Focus suppression must also avoid native prepare");
             window.document.dispatchEvent(new window.KeyboardEvent("keydown", { keyCode: 10009, bubbles: true }));
             await settle();
@@ -287,9 +297,12 @@ async function run(seekBackCase, focusModel) {
             return;
         }
         if (seekBackCase) { await seekBackJourney(seekBackCase); return; }
-        for (var focusControl of ["QE55QN70FAUXXH", "QE65Q80CATXXH", "UE55MU6172", "QE55QN70FAUXXH-unknown",
-                "missing-model", "unavailable-model"]) {
-            await run(null, focusControl);
+        for (var focusControl of [
+                ["23_PTM_QTV_T09", "9.0"], ["unknown-model", "10.0"], ["UE55MU6172", "3.0"],
+                ["unknown-model", "8.0"], ["unknown-model", "11.0"],
+                ["QE55QN70FAUXXH"], ["QE65Q80CATXXH"], ["missing-model"], ["unavailable-model"],
+                ["missing-model", "9.0"], ["unavailable-model", "10.0"]]) {
+            await run(null, focusControl[0], focusControl[1]);
         }
         for (var seekBackControl of ["no-seek", "before-dispatch", "native-success", "native-error", "pause-before-settlement"]) {
             await run(seekBackControl);
