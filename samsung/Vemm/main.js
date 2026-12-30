@@ -5286,7 +5286,7 @@
             onEvent: function (event) { if (relay.adapter) { relay.adapter(event); } }
         });
         var session = window.VemmPlayback.create({
-            adapter: adapter, client: client, item: item, settings: settings,
+            adapter: adapter, client: client, item: item, settings: settings, subtitles: window.VemmSubtitles,
             onEvent: function (event) { if (relay.session) { relay.session(event); } }
         });
         return { key: preloadKey(item, settings), settings: settings, session: session, relay: relay };
@@ -5661,6 +5661,12 @@
                 }
             };
             pipeline.relay.session = function (event) {
+                if (event.type === "subtitle-cues" && player === ownPlayer && !playerClosing) {
+                    externalCues = event.cues;
+                    playerSettings.overlaySubtitle = true;
+                    playerSettings.subtitleSidecar = event.sidecar;
+                    refreshSubtitleAppearance();
+                }
                 if (event.type === "direct-fallback" && player === ownPlayer) {
                     setStatus("This TV could not play the original file. Asking Plex to convert it...");
                 }

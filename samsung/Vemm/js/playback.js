@@ -22,9 +22,6 @@
     // written back with PUT /library/parts, matching the LG client.
     function resolveTracks(part, options) {
         var explicit = options.audioId !== undefined || options.subtitleId !== undefined;
-        if (explicit) {
-            return { audioId: trackId(options.audioId), subtitleId: trackId(options.subtitleId), explicit: true };
-        }
         var audioId = 0;
         var subtitleId = 0;
         (part.Stream || []).forEach(function (stream) {
@@ -32,7 +29,21 @@
             if (Number(stream.streamType) === 2 && !audioId) { audioId = trackId(stream.id); }
             if (Number(stream.streamType) === 3 && !subtitleId) { subtitleId = trackId(stream.id); }
         });
-        return { audioId: audioId, subtitleId: subtitleId, explicit: false };
+        return {
+            audioId: options.audioId !== undefined ? trackId(options.audioId) : audioId,
+            subtitleId: options.subtitleId !== undefined ? trackId(options.subtitleId) : subtitleId,
+            explicit: explicit
+        };
+    }
+
+    function localSubtitle(part, tracks, options) {
+        if (!tracks.subtitleId || options.subtitleId !== undefined || options.overlaySubtitle ||
+                nativeTextIndex(options.nativeSubtitleIndex) !== null) { return null; }
+        return (part.Stream || []).filter(function (stream) {
+            return Number(stream.streamType) === 3 && trackId(stream.id) === tracks.subtitleId &&
+                typeof stream.key === "string" && stream.key &&
+                ["srt", "subrip", "webvtt"].indexOf(stream.codec) !== -1;
+        })[0] || null;
     }
 
     // Plex names DTS core "dca"; the capability profile uses the codec's common name.
@@ -191,8 +202,9 @@
         }
         var multipart = media.Part.length > 1;
         var tracks = resolveTracks(part, options);
-        // App or explicit native text leaves the PMS selection intact without burning it in.
-        var burn = tracks.subtitleId && !options.overlaySubtitle && nativeTextIndex(options.nativeSubtitleIndex) === null ?
+        var textSubtitle = kind === "video" ? localSubtitle(part, tracks, options) : null;
+        // Supported PMS-selected sidecars use the app renderer; explicit client picks retain server rendering.
+        var burn = tracks.subtitleId && !textSubtitle && !options.overlaySubtitle && nativeTextIndex(options.nativeSubtitleIndex) === null ?
             tracks.subtitleId : 0;
         var profile = options.profile;
         var range = String(media.videoDynamicRange || "");
@@ -259,6 +271,7 @@
                 "add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=mp3&audioCodec=mp3)";
         }
         return { direct: !!direct, part: part, query: query, session: session, kind: kind, tracks: tracks,
+            textSubtitle: textSubtitle,
             force: force && kind === "video", reason: verdict,
             explanation: explanation(kind, !!direct, verdict, force && kind === "video", profile) };
     }
@@ -290,6 +303,31 @@
         var preparing = null;
         var stopPromise = null;
         var seekGeneration = 0;
+        var textLoading = null;
+        var textCues = null;
+
+        function loadTextSubtitle() {
+            if (!selection.textSubtitle) { return Promise.resolve(); }
+            if (!textLoading) {
+                textLoading = Promise.resolve().then(function () {
+                    if (closed || stopping) { throw new Error("Playback was cancelled."); }
+                    if (!options.subtitles || typeof options.subtitles.parse !== "function") {
+                        throw new Error("This subtitle format needs server rendering.");
+                    }
+                    return client.subtitleText(selection.tracks.subtitleId, selection.textSubtitle.codec);
+                }).then(function (text) {
+                    if (closed || stopping) { throw new Error("Playback was cancelled."); }
+                    textCues = options.subtitles.parse(text);
+                });
+            }
+            return textLoading;
+        }
+        function publishTextSubtitle() {
+            if (textCues) {
+                emit({ type: "subtitle-cues", cues: textCues,
+                    sidecar: selection.textSubtitle.index === undefined || selection.textSubtitle.index === null });
+            }
+        }
 
         function report(state) {
             if (!started) { return Promise.resolve(); }
@@ -440,8 +478,12 @@
             if (selection.force && !selection.direct) {
                 throw new Error("Direct Play is set to Force, but this selection requires server conversion. Change subtitle settings or turn off Force.");
             }
-            return Promise.resolve(selection.tracks.explicit ?
-                client.selectStreams(selection.part.id, selection.tracks.audioId, selection.tracks.subtitleId) : null)
+            return loadTextSubtitle().then(function () {
+                if (closed || stopping) { throw new Error("Playback was cancelled."); }
+                publishTextSubtitle();
+                return selection.tracks.explicit ?
+                    client.selectStreams(selection.part.id, selection.tracks.audioId, selection.tracks.subtitleId) : null;
+            })
                 .then(function () { return negotiate(false); });
         }
         // A seek past what PMS has converted makes it restart its transcoder for the requested segment while AVPlay
@@ -470,6 +512,7 @@
         // Plays what prepare() readied; if that was lost, opens the ordinary way.
         function playPrepared() {
             if (closed || stopping) { throw new Error("Playback was cancelled."); }
+            publishTextSubtitle();
             try { adapter.play(); }
             catch (error) { return openStream(); }
         }
@@ -483,7 +526,10 @@
                         if (selection.tracks.explicit || settings.paused || (selection.force && !selection.direct)) {
                             throw new Error("Only a default start can be prepared.");
                         }
-                        return negotiate(true);
+                        return loadTextSubtitle().then(function () {
+                            if (closed || stopping) { throw new Error("Playback was cancelled."); }
+                            return negotiate(true);
+                        });
                     });
                 }
                 return preparing || Promise.reject(new Error("This playback session has already started."));
