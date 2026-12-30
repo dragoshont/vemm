@@ -68,12 +68,15 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(ci_unsigned.reviewed_source("0.3.7"),
                          ("a2346c0de71b65b6a74bfbed803ccb54fb15092c",
                           "c92a21c9a0fe3db5ceba126f65fbc8a554611b79"))
-        for value in ("0.3.3", "0.3.8", "main", "0.3.4; echo synthetic"):
+        self.assertEqual(ci_unsigned.reviewed_source("0.3.8"),
+                         ("41682bdbc437ba07ebd42f19202bfcd52161844b",
+                          "6985c91647b638b61956460be9695fe43bc6f2f1"))
+        for value in ("0.3.3", "0.3.9", "main", "0.3.4; echo synthetic"):
             with self.subTest(version=value):
                 with self.assertRaisesRegex(ValueError, "fixed reviewed source"):
                     ci_unsigned.reviewed_source(value)
         workflow = (ROOT / ".github/workflows/samsung.yml").read_text().split("\n  unsigned:\n")[1]
-        self.assertIn('contains(fromJSON(\'["0.3.2","0.3.4","0.3.5","0.3.6","0.3.7"]\'), inputs.unsigned_version)', workflow)
+        self.assertIn('contains(fromJSON(\'["0.3.2","0.3.4","0.3.5","0.3.6","0.3.7","0.3.8"]\'), inputs.unsigned_version)', workflow)
         self.assertIn("Vemm-source-${{ env.REVIEWED_SOURCE }}.zip.sha256", workflow)
         self.assertIn('ci-unsigned.py --version "$UNSIGNED_VERSION"', workflow)
         self.assertNotIn("inputs.source", workflow)

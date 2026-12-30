@@ -29,7 +29,7 @@ on:
         options: [modern_pair, mu6172]
         default: modern_pair
       unsigned_version:
-        description: 'Public SIGN BEFORE INSTALL prebuilt (0.3.2, 0.3.4-0.3.7; no signing inputs)'
+        description: 'Public SIGN BEFORE INSTALL prebuilt (0.3.2, 0.3.4-0.3.8; no signing inputs)'
         type: string
         default: ''
 
@@ -163,7 +163,7 @@ jobs:
           if-no-files-found: error
 
   unsigned:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && contains(fromJSON('["0.3.2","0.3.4","0.3.5","0.3.6","0.3.7"]'), inputs.unsigned_version) && inputs.sign_version == '' && !inputs.household_private
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && contains(fromJSON('["0.3.2","0.3.4","0.3.5","0.3.6","0.3.7","0.3.8"]'), inputs.unsigned_version) && inputs.sign_version == '' && !inputs.household_private
     needs: host
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -171,8 +171,8 @@ jobs:
       contents: read
     env:
       TIZEN_VERSION: '6.0'
-      REVIEWED_SOURCE: ${{ inputs.unsigned_version == '0.3.7' && 'a2346c0de71b65b6a74bfbed803ccb54fb15092c' || inputs.unsigned_version == '0.3.6' && '1b9d2e9b6f1d60c602d6194d5782e86e87cfc378' || inputs.unsigned_version == '0.3.5' && '641225a053d8cf711f577da946da64e458d814bd' || inputs.unsigned_version == '0.3.4' && '126ba0f8fdf6ffd6c2dd443e23751fb6aa5a56ac' || '26cd06139770e0f3710eef4bc1028e95e36feff7' }}
-      REVIEWED_TREE: ${{ inputs.unsigned_version == '0.3.7' && 'c92a21c9a0fe3db5ceba126f65fbc8a554611b79' || inputs.unsigned_version == '0.3.6' && '776f87f379728270b3d7ff0bde2efb95b1beef64' || inputs.unsigned_version == '0.3.5' && '99758d6dc8b4740f8b3f9b0df458dea910916ca4' || inputs.unsigned_version == '0.3.4' && '314ca36c7942541b931c8c99130bd373fd0a80bd' || '49e5c833a9fa65163bcf603be2afcc5d1ef236dd' }}
+      REVIEWED_SOURCE: ${{ inputs.unsigned_version == '0.3.8' && '41682bdbc437ba07ebd42f19202bfcd52161844b' || inputs.unsigned_version == '0.3.7' && 'a2346c0de71b65b6a74bfbed803ccb54fb15092c' || inputs.unsigned_version == '0.3.6' && '1b9d2e9b6f1d60c602d6194d5782e86e87cfc378' || inputs.unsigned_version == '0.3.5' && '641225a053d8cf711f577da946da64e458d814bd' || inputs.unsigned_version == '0.3.4' && '126ba0f8fdf6ffd6c2dd443e23751fb6aa5a56ac' || '26cd06139770e0f3710eef4bc1028e95e36feff7' }}
+      REVIEWED_TREE: ${{ inputs.unsigned_version == '0.3.8' && '6985c91647b638b61956460be9695fe43bc6f2f1' || inputs.unsigned_version == '0.3.7' && 'c92a21c9a0fe3db5ceba126f65fbc8a554611b79' || inputs.unsigned_version == '0.3.6' && '776f87f379728270b3d7ff0bde2efb95b1beef64' || inputs.unsigned_version == '0.3.5' && '99758d6dc8b4740f8b3f9b0df458dea910916ca4' || inputs.unsigned_version == '0.3.4' && '314ca36c7942541b931c8c99130bd373fd0a80bd' || '49e5c833a9fa65163bcf603be2afcc5d1ef236dd' }}
       UNSIGNED_VERSION: ${{ inputs.unsigned_version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
