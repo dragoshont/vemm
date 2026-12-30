@@ -24,9 +24,45 @@ def load(name, path):
 build = load("samsung_build", ROOT / "samsung/build.py")
 source = load("samsung_source", ROOT / "samsung/source_bundle.py")
 ci_sign = load("vemm_ci_sign", ROOT / "tools/tizen/ci-sign.py")
+ci_unsigned = load("vemm_ci_unsigned", ROOT / "tools/tizen/ci-unsigned.py")
 
 
 class DistributionTests(unittest.TestCase):
+    def test_unsigned_dispatch_and_signing_jobs_are_separate_and_never_tag_automatic(self):
+        workflow = (ROOT / ".github/workflows/samsung.yml").read_text()
+        self.assertNotIn("tags:", workflow)
+        self.assertNotIn("startsWith(github.ref, 'refs/tags/v')", workflow)
+        signing, unsigned = workflow.split("\n  unsigned:\n")
+        self.assertIn("inputs.unsigned_version == ''", signing)
+        self.assertIn("github.event_name == 'workflow_dispatch'", unsigned)
+        self.assertIn("github.ref == 'refs/heads/main'", unsigned)
+        self.assertIn("inputs.sign_version == '' && !inputs.household_private", unsigned)
+        self.assertNotIn("secrets.", unsigned)
+        self.assertNotIn("ci-sign.py", unsigned)
+        self.assertNotIn("actions/cache@", unsigned)
+        self.assertIn("26cd06139770e0f3710eef4bc1028e95e36feff7", unsigned)
+        self.assertIn("SIGN-BEFORE-INSTALL.zip", unsigned)
+        self.assertNotIn(".wgt*", unsigned)
+
+    def test_unsigned_export_refuses_local_context_and_wrong_reviewed_source(self):
+        context = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch",
+                   "GITHUB_REF": "refs/heads/main", "GITHUB_REPOSITORY": "dragoshont/vemm"}
+        ci_unsigned.require_context(context)
+        for key, value in (("GITHUB_ACTIONS", "false"), ("GITHUB_EVENT_NAME", "push"),
+                           ("GITHUB_REF", "refs/tags/v0.3.2"),
+                           ("GITHUB_REPOSITORY", "synthetic/fork")):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "main Actions dispatch"):
+                    ci_unsigned.require_context(dict(context, **{key: value}))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "-c", "user.name=Synthetic",
+                            "-c", "user.email=synthetic@example.invalid", "commit",
+                            "--allow-empty", "-qm", "Synthetic"], check=True)
+            with self.assertRaisesRegex(ValueError, "exact reviewed revision"):
+                ci_unsigned.export(root, root / "not-used", root / "out")
+
     def test_household_context_rejects_untrusted_events_refs_and_recipients(self):
         context = {"GITHUB_EVENT_NAME": "workflow_dispatch",
                    "GITHUB_REF": "refs/heads/main", "GITHUB_REPOSITORY": "dragoshont/vemm"}
@@ -45,9 +81,9 @@ class DistributionTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/samsung.yml").read_text()
         uploads = [step for step in re.split(r"^      - ", workflow, flags=re.MULTILINE)
                    if "uses: actions/upload-artifact@" in step]
-        self.assertEqual(len(uploads), 2)
+        self.assertEqual(len(uploads), 3)
         private = next(step for step in uploads if "Upload encrypted household widget only" in step)
-        public = next(step for step in uploads if step != private)
+        public = next(step for step in uploads if "CANDIDATE-SamsungVD-New8plus" in step)
         self.assertIn("if: ${{ !inputs.household_private }}", public)
         self.assertIn("inputs.household_private &&", private)
         self.assertIn("github.event_name == 'workflow_dispatch'", private)

@@ -11,10 +11,11 @@ ROOT = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("version")
 parser.add_argument("--sdk", type=Path, default=Path.home() / "tizen-studio")
+parser.add_argument("--source-root", type=Path, default=ROOT)
 args = parser.parse_args()
 if os.environ.get("GITHUB_ACTIONS") != "true":
     parser.error("This release build entry point is restricted to Actions")
-spec = importlib.util.spec_from_file_location("vemm_build", ROOT / "samsung/build.py")
+spec = importlib.util.spec_from_file_location("vemm_build", args.source_root.resolve() / "samsung/build.py")
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 stage = Path(os.environ["RUNNER_TEMP"]) / "vemm-unsigned-input"

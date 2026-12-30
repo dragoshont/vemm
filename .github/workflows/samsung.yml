@@ -6,15 +6,12 @@ name: Samsung Tizen
 # against fakes. WHAT IT DOES NOT MEAN: that the app installs, that
 # AVPlay plays anything, or that any Samsung model is supported. Those claims need observed TV
 # evidence (docs/samsung-upstream-readiness.md). No Rust, no ARM build, no LG artifact is touched.
-# An explicit vX.Y.Z tag or sign-only dispatch invokes the SDK signing job.
-# It signs Vemm-VERSION.wgt with the Vemm release author certificate (secrets
-# VEMM_AUTHOR_P12_B64, VEMM_AUTHOR_PW). Publication follows artifact verification.
+# Signing and public unsigned builds require separate explicit main dispatches.
+# Tags/releases never invoke signing or publishing.
 
 on:
   push:
     branches: [main, 'release/v*']
-    # Tags create candidate artifacts only; publication is separately authorized.
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -26,6 +23,10 @@ on:
         description: 'Household-only encrypted signing (main dispatch only; never publish)'
         type: boolean
         default: false
+      unsigned_version:
+        description: 'Public SIGN BEFORE INSTALL prebuilt (0.3.2 only; no signing inputs)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -50,7 +51,7 @@ jobs:
         run: python3 samsung/source_bundle.py --output "$RUNNER_TEMP/samsung-source"
 
   wgt:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_version != '')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_version != '' && inputs.unsigned_version == ''
     needs: host
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -97,11 +98,7 @@ jobs:
             [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_REPOSITORY" == dragoshont/vemm ]] \
               || { echo "::error::household signing requires main workflow dispatch"; exit 1; }
           fi
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            version="${GITHUB_REF#refs/tags/v}"
-          else
-            version="$INPUT_VERSION"
-          fi
+          version="$INPUT_VERSION"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid signing version"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Normal unsigned SDK web build
@@ -144,4 +141,50 @@ jobs:
         with:
           name: Vemm-${{ steps.plan.outputs.version }}-HOUSEHOLD-PRIVATE-encrypted
           path: samsung/dist/Vemm-${{ steps.plan.outputs.version }}-household.wgt.age
+          if-no-files-found: error
+
+  unsigned:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.unsigned_version == '0.3.2' && inputs.sign_version == '' && !inputs.household_private
+    needs: host
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      TIZEN_VERSION: '6.0'
+      REVIEWED_SOURCE: '26cd06139770e0f3710eef4bc1028e95e36feff7'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check out the exact reviewed product source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.REVIEWED_SOURCE }}
+          path: reviewed-source
+          persist-credentials: false
+      - name: Verify reviewed source identity
+        run: |
+          test "$(git -C reviewed-source rev-parse HEAD)" = "$REVIEWED_SOURCE"
+          test "$(git -C reviewed-source rev-parse 'HEAD^{tree}')" = 49e5c833a9fa65163bcf603be2afcc5d1ef236dd
+      - name: Install a fresh unsigned-only SDK
+        run: |
+          curl -fsSL --connect-timeout 20 --max-time 600 --retry 3 --retry-delay 5 -o /tmp/web-cli.bin "https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_VERSION}/web-cli_Tizen_Studio_${TIZEN_VERSION}_ubuntu-64.bin"
+          chmod +x /tmp/web-cli.bin
+          /tmp/web-cli.bin --accept-license "$HOME/tizen-studio"
+          mkdir -p "$HOME/tizen-studio-data"
+          grep -q '^TIZEN_SDK_DATA_PATH=' "$HOME/tizen-studio/sdk.info" \
+            || echo "TIZEN_SDK_DATA_PATH=$HOME/tizen-studio-data" >> "$HOME/tizen-studio/sdk.info"
+      - name: Build unsigned from reviewed source
+        run: python3 tools/tizen/ci-build.py 0.3.2 --source-root reviewed-source
+      - name: Export only verified ready-to-sign product files
+        run: python3 tools/tizen/ci-unsigned.py --source-root reviewed-source --compiled-stage "$RUNNER_TEMP/vemm-unsigned-output" --output "$RUNNER_TEMP/vemm-public-unsigned"
+      - name: Upload public SIGN BEFORE INSTALL prebuilt only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Vemm-0.3.2-SIGN-BEFORE-INSTALL
+          path: |
+            ${{ runner.temp }}/vemm-public-unsigned/Vemm-0.3.2-SIGN-BEFORE-INSTALL.zip
+            ${{ runner.temp }}/vemm-public-unsigned/Vemm-0.3.2-SIGN-BEFORE-INSTALL.zip.sha256
+            ${{ runner.temp }}/vemm-public-unsigned/Vemm-0.3.2-unsigned-provenance.json
           if-no-files-found: error
