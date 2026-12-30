@@ -78,7 +78,8 @@ document these TS audio codecs; neither proves output on a particular TV.
 The HLS decision and start use the same explicit replacement target, so a
 pre-existing Generic target cannot silently override it. Direct Play asks
 remain uncapped HTTP requests and include the required subtitle-codec wildcard
-in the direct-play augmentation; subtitle selection/burn intent is unchanged.
+in the direct-play augmentation. PMS selection remains separate from the
+app/server rendering choice described below.
 These fields follow Plex's
 [profile-augmentation contract](https://developer.plex.tv/pms/#section/API-Info/Profile-Augmentations).
 Successful request construction is not native decoding or rendering acceptance.
@@ -205,8 +206,19 @@ paths, not that same concurrency gate. These source bounds do not
 measure decoded pixels, native AVPlay buffers or GPU/whole-process memory.
 Low-memory and sustained browsing/seeking acceptance remains hardware work.
 
-Native subtitle output belongs to the playback session. PMS-selected subtitles
-remain burned or app-rendered; default starts and explicit Off silence AVPlay's
+Supported SRT/subrip/WebVTT sidecars selected by PMS render locally by default.
+The exact selected stream is fetched and parsed before native playback, with
+no burn request or implicit PMS selection write. Held preparation reuses that
+text on explicit Play. Retry, quality and audio replacements retain the app
+renderer; changing only audio preserves the selected subtitle/language.
+Read/parse errors remain explicit rather than dropping captions or silently
+falling back to burn. Embedded/non-text rendering paths are unchanged by this
+bounded sidecar change. An explicit client track pick still permits the existing
+server-rendering path.
+
+Native subtitle output belongs to the playback session. App-rendered captions
+and explicitly server-rendered captions remain separate; default starts and
+explicit Off silence AVPlay's
 automatic text track. Only a successful Device TEXT choice enables native cues,
 using its actual native index rather than a PMS stream ID. Opens, held-start
 activation and converted seeks reapply that intent. Retry, reconnect, quality

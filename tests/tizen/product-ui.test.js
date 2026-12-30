@@ -1671,10 +1671,27 @@ async function run(seekBackCase, focusModel, focusTizen) {
         window.document.querySelector(".media-card").click(); await settle();
         assert(Array.from(window.document.querySelectorAll("button")).some(function (node) { return node.textContent === "Resume"; }),
             "A show's primary action must resume the server's on-deck episode, not force another season browse");
+        movie.Media[0].Part[0].Stream[1].selected = true;
+        var streamWritesBeforeAutomaticText = requests.filter(function (request) {
+            return request.method === "PUT" && /^\/library\/parts\//.test(request.path);
+        }).length;
         click("Resume"); await settle();
         assert.strictEqual(position, 20000);
         assert(requests.some(function (request) { return request.path === "/library/metadata/99"; }),
             "Show playback must resolve the episode identity, never play or update the show itself");
+        var automaticTextDecision = requests.filter(function (request) { return /decision$/.test(request.path); }).pop();
+        assert.strictEqual(automaticTextDecision.query.get("subtitles"), "none",
+            "The server-selected sidecar renders locally without implicit burn");
+        listener.oncurrentplaytime(1500);
+        assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "Synthetic caption",
+            "Automatic selected text is wired to the actual app renderer before playback advances");
+        assert(window.document.getElementById("subtitle-text").classList.contains("subtitle-size-large"));
+        assert.strictEqual(requests.filter(function (request) {
+            return request.method === "PUT" && /^\/library\/parts\//.test(request.path);
+        }).length, streamWritesBeforeAutomaticText, "Local default rendering leaves the PMS selection untouched");
+        click("More");
+        assert(window.document.getElementById("player-menu").textContent.includes("Subtitle timing"));
+        click("Close menu");
         window.document.dispatchEvent(new window.KeyboardEvent("keydown", { keyCode: 413, bubbles: true }));
         await settle();
         console.log("Tizen host DOM product journey: browse, subtitle settings, inspector, skip, show playback passed");

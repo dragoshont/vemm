@@ -4,6 +4,7 @@ var fs = require("fs");
 var path = require("path");
 var vm = require("vm");
 var playback = require("../../samsung/Vemm/js/playback.js");
+var subtitles = require("../../samsung/Vemm/js/subtitles.js");
 var item = {
     ratingKey: "10", duration: 100000, viewOffset: 5000,
     Media: [{ container: "mp4", videoCodec: "h264", audioCodec: "aac", width: 1920, height: 1080,
@@ -25,7 +26,7 @@ function rig() {
         subtitles: function (enabled) { calls.push(["subtitles", enabled]); },
         selectTrack: function (type, index) { calls.push(["track", type, index]); },
         pause: function () { state = "paused"; },
-        play: function () { state = "playing"; },
+        play: function () { calls.push(["play"]); state = "playing"; },
         seek: function (target) { position = target; return Promise.resolve(target); }
     };
     var client = {
@@ -452,6 +453,80 @@ async function run() {
     assert(!preferredRig.calls.some(function (call) { return call[0] === "streams"; }));
     assert.deepStrictEqual(preferredSession.selection(), { audioId: 32, subtitleId: 41, explicit: false });
     await preferredSession.stop();
+    var textItem = JSON.parse(JSON.stringify(preferred));
+    textItem.Media[0].Part[0].Stream[2].codec = "srt";
+    textItem.Media[0].Part[0].Stream[2].key = "/library/streams/41";
+    var textPlan = playback.plan(textItem, {});
+    assert.strictEqual(textPlan.query.subtitles, "none", "A PMS-selected supported sidecar must not implicitly burn into video");
+    assert.strictEqual(textPlan.query.subtitleStreamID, 0);
+    assert.strictEqual(textPlan.tracks.subtitleId, 41, "Local output retains the actual PMS-selected caption and language");
+    assert.strictEqual(playback.plan(textItem, { subtitleId: 41 }).query.subtitles, "burn",
+        "An explicit client track choice still authorizes server rendering");
+    assert.strictEqual(playback.plan(textItem, { subtitleId: 41 }).tracks.audioId, 32,
+        "An explicit subtitle choice preserves the server-selected audio language");
+    for (var codec of ["srt", "subrip", "webvtt"]) {
+        for (var held of [false, true]) {
+            textItem.Media[0].Part[0].Stream[2].codec = codec;
+            var textRig = rig();
+            var textEvents = [];
+            textRig.client.subtitleText = function (id, textCodec) {
+                textRig.calls.push(["text", id, textCodec]);
+                return Promise.resolve(textCodec === "webvtt" ?
+                    "WEBVTT\n\n00:01.000 --> 00:02.000\nSelected caption" :
+                    "1\n00:00:01,000 --> 00:00:02,000\nSelected caption");
+            };
+            var textSession = playback.create({ client: textRig.client, adapter: textRig.adapter, item: textItem,
+                subtitles: subtitles, onEvent: function (event) {
+                    textEvents.push(event);
+                    if (event.type === "subtitle-cues") { textRig.calls.push(["cues"]); }
+                } });
+            if (held) {
+                await textSession.prepare();
+                assert(!textEvents.some(function (event) { return event.type === "subtitle-cues"; }),
+                    "A held preload must not publish captions before explicit Play");
+            }
+            await textSession.start();
+            var captionEvent = textEvents.find(function (event) { return event.type === "subtitle-cues"; });
+            assert(captionEvent && subtitles.at(captionEvent.cues, 1500) === "Selected caption");
+            assert.strictEqual(captionEvent.sidecar, true);
+            assert.strictEqual(textRig.calls.filter(function (call) { return call[0] === "text"; }).length, 1,
+                "Held activation reuses the exact selected text download");
+            assert(textRig.calls.findIndex(function (call) { return call[0] === "text"; }) <
+                textRig.calls.findIndex(function (call) { return call[0] === "decision"; }));
+            assert(textRig.calls.findIndex(function (call) { return call[0] === "cues"; }) <
+                textRig.calls.findIndex(function (call) { return call[0] === (held ? "play" : "open"); }),
+                "The real cue consumer is bound before ordinary or held native playback starts");
+            assert(!textRig.calls.some(function (call) { return call[0] === "streams"; }),
+                "Automatic local captions must not overwrite PMS selection");
+            await textSession.stop();
+        }
+    }
+    var changedAudioPlan = playback.plan(textItem, { audioId: 31 });
+    assert.strictEqual(changedAudioPlan.tracks.subtitleId, 41,
+        "Changing only audio preserves the server-selected caption rather than inferring Off");
+    assert.strictEqual(changedAudioPlan.query.subtitles, "none");
+    var cancelledText = rig();
+    var finishText;
+    cancelledText.client.subtitleText = function () { return new Promise(function (resolve) { finishText = resolve; }); };
+    var cancelledTextSession = playback.create({ client: cancelledText.client, adapter: cancelledText.adapter,
+        item: textItem, subtitles: subtitles });
+    var cancelledTextStart = cancelledTextSession.start();
+    var cancelledTextResult = assert.rejects(cancelledTextStart, /cancelled/);
+    for (var textTick = 0; textTick < 20; textTick += 1) { await Promise.resolve(); }
+    await cancelledTextSession.stop();
+    finishText("1\n00:00:01,000 --> 00:00:02,000\nRetired caption");
+    await cancelledTextResult;
+    assert(!cancelledText.calls.some(function (call) { return call[0] === "open" || call[0] === "decision"; }),
+        "A retired automatic-caption download cannot start playback or negotiate a replacement");
+    var failedText = rig();
+    var textFailure = new Error("Plex refused the subtitle (HTTP 503).");
+    failedText.client.subtitleText = function () { return Promise.reject(textFailure); };
+    var failedTextSession = playback.create({ client: failedText.client, adapter: failedText.adapter,
+        item: textItem, subtitles: subtitles });
+    await assert.rejects(failedTextSession.start(), function (error) { return error === textFailure; },
+        "A supported-text transport failure is explicit, never a silent caption drop or automatic burn fallback");
+    assert(!failedText.calls.some(function (call) { return call[0] === "open" || call[0] === "decision"; }));
+    await failedTextSession.stop();
     var nativeItem = JSON.parse(JSON.stringify(preferred));
     nativeItem.Media[0].Part[0].Stream[2].id = 42;
     nativeItem.Media.push(JSON.parse(JSON.stringify(nativeItem.Media[0])));
