@@ -1,13 +1,15 @@
 # Install Vemm for Samsung Tizen
 
 The published [0.2.0 prerelease](https://github.com/dragoshont/vemm/releases/tag/v0.2.0)
-is historical. **[0.3.2 is source-only](https://github.com/dragoshont/vemm/releases/tag/v0.3.2):
-no signed WGT is offered. Source/unsigned output is not installable.** The
+is historical. **[0.3.2 provides source + a verified SIGN BEFORE INSTALL
+prebuilt ZIP](https://github.com/dragoshont/vemm/releases/tag/v0.3.2). No product
+build is needed: extract, sign with your own Samsung TV profile, then install.**
+The unsigned ZIP is not a ready-to-install WGT. The
 [canonical releases page](https://github.com/dragoshont/vemm/releases) is the
 only Vemm release source. No Samsung Store approval is implied;
 source readiness is not signed-package or TV acceptance.
 
-## Build and sign 0.3.2 for your own TV
+## Sign and install the 0.3.2 prebuilt on your own TV
 
 ### Prebuilt: SIGN BEFORE INSTALL (no product build)
 
@@ -37,10 +39,15 @@ documents packaging prebuilt output, installing and running. Your profile's
 signing and your TV's acceptance are local steps, not claimed public-artifact
 device tests. Keep your DUIDs, account and private certificates private.
 
-Use reviewed source commit `26cd06139770e0f3710eef4bc1028e95e36feff7` and
+### Optional source build
+
+Only if you want to build or modify the source yourself, use reviewed commit
+`26cd06139770e0f3710eef4bc1028e95e36feff7` and
 its complete-source archive/checksum. The source manifest placeholder is
 versioned through the normal packaging stage, not by substituting later
-helper/feature source.
+helper/feature source. This optional route is not required for the prebuilt ZIP.
+
+### Samsung TV profile and device setup
 
 Use Tizen Studio with the TV SDK and Samsung Certificate Extension. In
 **Tools > Certificate Manager**, choose **Samsung > TV**, sign in using
@@ -73,7 +80,7 @@ Vemm is a **separate install**, with package `VemmTvApp0`, application
 or import credentials/preferences from the historical Plx app. You must link
 Plex again. Preserve an existing app and its author certificate; do not
 uninstall the historical Plx app to simulate a Vemm migration. The explicit
-public 0.3.2 Vemm author-change reinstall above is a separate case.
+conditional Vemm author-change reinstall above is a separate case.
 
 ## Build the current source
 
@@ -90,10 +97,11 @@ builds; consult the [readiness register](samsung-upstream-readiness.md) and
 [named-device evidence](samsung-graphics-device-matrix.md). A future Vemm release
 must publish its own accepted models, firmware and limitations.
 
-## When a Vemm package is published
+## Verify the published release assets
 
-Use only the exact versioned Vemm asset and its matching complete-source archive
-and checksums from the canonical release. Follow that release's reviewed
+Use the published versioned unsigned prebuilt and its checksum, or the
+complete-source archive and its own checksum, from the canonical release.
+The unsigned prebuilt must be signed before installation. Follow the release's
 instructions and the current
 [Tizen TV Builder documentation](https://github.com/dragoshont/tizen-tv-builder).
 The toolkit is separate software; its installed plugin and current checkout may
@@ -102,7 +110,7 @@ unverified download URL.
 
 Developer installation needs Samsung Developer Mode, an authorized target and
 the appropriate author/distributor signing profile. Retain the Vemm author for
-future updates after the one-time author migration. An SDK acknowledgement or app-list entry is not proof of
+future updates; a one-time migration applies only if you change author. An SDK acknowledgement or app-list entry is not proof of
 installed version, successful playback or Samsung Store approval.
 
 ## Historical Plx users

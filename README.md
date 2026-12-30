@@ -26,15 +26,14 @@ The implementation uses **Tizen Web APIs, HTML/CSS/JavaScript and Samsung AVPlay
 ## Release status and installation identity
 
 The published [Vemm 0.2.0 prerelease](https://github.com/dragoshont/vemm/releases/tag/v0.2.0)
-remains historical. **[Vemm 0.3.2 is source-only](https://github.com/dragoshont/vemm/releases/tag/v0.3.2):
-no ready-to-install signed WGT is offered.** The release now includes a
-CI-built **SIGN BEFORE INSTALL prebuilt ZIP**: users only sign and install,
+remains historical. **[Vemm 0.3.2: source + SIGN BEFORE INSTALL prebuilt](https://github.com/dragoshont/vemm/releases/tag/v0.3.2)**
+includes a verified CI-built unsigned ZIP: users only extract, sign and install,
 without building the product. Unsigned output is not installable; your own
 Samsung TV signing profile is required. See the [exact commands](docs/install-samsung.md#prebuilt-sign-before-install-no-product-build).
 Use the exact reviewed source commit
 `26cd06139770e0f3710eef4bc1028e95e36feff7` and matching archive/checksum.
 
-Build/sign for your own TV with the official Samsung TV SDK:
+Sign the supplied prebuilt for your own TV with the official Samsung TV SDK:
 **Tizen Studio > Tools > Certificate Manager > Samsung > TV**, your own
 account and appropriate author/distributor profile for your TV DUID. Keep
 passwords, certificates and DUIDs private. Follow the
@@ -45,7 +44,7 @@ uninstall and reinstall the newly signed package; an in-place update from
 the old author will not work.** Uninstalling may
 erase settings and saved sign-in, so expect to reconfigure and relink Plex.
 Fresh installations are unaffected by this author-change migration. This is
-author-change requirement, not permission for automated TV uninstall/reset.
+an author-change requirement, not permission for automated TV uninstall/reset.
 Downloading source alone does not require uninstalling anything. Generic
 signed candidates failed native installation and are not published as
 working installers. A device-bound private Q80C install/launch is not a
