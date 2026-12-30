@@ -484,6 +484,70 @@ async function upNextAndTracks() {
     } finally { app.dom.window.close(); }
 }
 
+async function creditsCountdownRespectsPause() {
+    var app = playerFixture();
+    try {
+        await app.settle();
+        app.callbacks.avplay.onEvent({ type: "time", position: 56000, duration: item.duration });
+        await app.settle();
+        app.runTimers(1000);
+        var countdown = app.document.querySelector(".up-next-countdown");
+        assert(countdown.textContent.indexOf("9") !== -1);
+        app.click("Pause / Play");
+        await app.settle();
+        for (var second = 0; second < 10; second += 1) { app.runTimers(1000); }
+        await app.settle();
+        assert.strictEqual(app.stops(), 0, "The credits countdown cannot finish an explicitly paused episode");
+        assert(countdown.textContent.indexOf("9") !== -1, "Pause retains the remaining countdown");
+        app.click("Pause / Play");
+        await app.settle();
+        for (second = 0; second < 8; second += 1) { app.runTimers(1000); }
+        assert.strictEqual(app.stops(), 0, "Resume continues the remaining seconds rather than restarting or skipping them");
+        app.runTimers(1000);
+        await app.settle();
+        assert.strictEqual(app.stops(), 1, "The unchanged Countdown mode still finishes after the remaining playing seconds");
+    } finally { app.dom.window.close(); }
+
+    app = playerFixture({ holdSeeks: true });
+    try {
+        await app.settle();
+        app.callbacks.avplay.onEvent({ type: "time", position: 56000, duration: item.duration });
+        await app.settle();
+        app.click("Forward 10 seconds");
+        app.runTimers(400);
+        await app.settle();
+        app.click("Pause / Play");
+        await app.settle();
+        assert.strictEqual(app.pauses(), 0, "A pause requested during a seek waits for its native settlement");
+        for (second = 0; second < 10; second += 1) { app.runTimers(1000); }
+        await app.settle();
+        assert.strictEqual(app.stops(), 0, "The pending pause also takes precedence over automatic credits completion");
+        app.heldSeeks[0].resolve(55000);
+        await app.settle();
+        assert.strictEqual(app.pauses(), 1);
+    } finally { app.dom.window.close(); }
+}
+
+async function creditsCountdownRetiresOnBackAndCompletion() {
+    for (var action of ["back", "ended"]) {
+        var app = playerFixture();
+        try {
+            await app.settle();
+            app.callbacks.avplay.onEvent({ type: "time", position: 56000, duration: item.duration });
+            await app.settle();
+            assert(app.document.querySelector(".up-next-countdown"));
+            if (action === "back") { app.key(10009); }
+            else { app.callbacks.avplay.onEvent({ type: "ended" }); }
+            await app.settle();
+            for (var second = 0; second < 10; second += 1) { app.runTimers(1000); }
+            await app.settle();
+            assert.strictEqual(app.stops(), action === "ended" ? 1 : 0,
+                "Back cancels the countdown; native completion must not be followed by a second automatic Stop");
+            assert(!app.document.querySelector(".up-next-countdown"));
+        } finally { app.dom.window.close(); }
+    }
+}
+
 async function timingStatsAndErrors() {
     var app = playerFixture({ cues: [
         { start: 44000, end: 44999, text: "Earlier cue" },
@@ -1396,6 +1460,8 @@ async function run() {
     await rapidPressesMakeOneSeek();
     await timedOutSeekClosesItsProblemWhenItLands();
     await upNextAndTracks();
+    await creditsCountdownRespectsPause();
+    await creditsCountdownRetiresOnBackAndCompletion();
     await timingStatsAndErrors();
     await subtitleTimingUsesTrackBounds();
     await subtitleTimingZeroDetentAndTrackAvailability();

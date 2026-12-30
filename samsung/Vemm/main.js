@@ -5517,6 +5517,7 @@
                     if (!player || player !== ownPlayer || playerClosing || skip.control !== control) {
                         clearInterval(tick); return;
                     }
+                    if (playerWaiting() || wantsPause() || player.snapshot().state !== "playing") { return; }
                     remaining -= 1;
                     if (remaining > 0) { label(); return; }
                     clearInterval(tick);

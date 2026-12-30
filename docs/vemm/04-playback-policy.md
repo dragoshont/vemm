@@ -139,6 +139,11 @@ when playback resumes. Native moving/paused starts likewise ignore stationary
 and backward callbacks, retaining the existing bounded movement deadline.
 These are host ordering guarantees, not proof of the first decoded video frame.
 
+The credits Countdown retains its remaining seconds during pause or a pending
+pause/seek/start and continues when playing. It cannot finish a paused episode.
+Back/Watch Credits still cancels it, and native completion retires the old
+countdown. The saved Countdown/After credits/Off modes are unchanged.
+
 Buffer settings are attempted in native `IDLE`, before prepare. Each open records
 play and resume acceptance separately and clears the preceding open's fallback.
 A rejected play setting retains the existing one-second retry; if that or the
