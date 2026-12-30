@@ -46,8 +46,11 @@ assert(!/Exit Plx\?|Plx could not close/.test(read("samsung/Vemm/main.js")));
 assert(!read("tools/tizen/build-locales.js").includes('root, "locales"'));
 assert(read("tools/tizen/build-locales.js").includes('"samsung/locales"'));
 assert(!read("tests/tizen/account-preferences.test.js").includes("rust-modules"));
-assert(read(".github/workflows/samsung.yml").includes("if: startsWith(github.ref, 'refs/tags/v')"),
-    "Normal CI must not install an SDK, sign or read certificate secrets");
+var workflow = read(".github/workflows/samsung.yml");
+assert(workflow.includes("\n  wgt:\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign_version != '' && inputs.unsigned_version == ''\n"),
+    "Signing, its SDK and certificate secrets require an explicit main dispatch with no unsigned build request");
+assert(!/^\s+tags:/m.test(workflow),
+    "Tag pushes must not automatically trigger signing");
 tracked.filter(function (name) {
     return /\.md$/.test(name) && name !== "licenses/native-history-NOTICES.md";
 }).forEach(function (name) {
