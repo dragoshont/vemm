@@ -1,58 +1,75 @@
 # Vemm for Samsung Tizen
 
-**Vemm** (`/vem/`, one syllable) is an independently maintained, unofficial
-Plex-compatible media player for Samsung TVs. **No root required.** Plex Media
-Server remains responsible for libraries, metadata, authentication and
-permissions; Vemm owns the television browsing, playback policy and remote-first
-client experience.
+**Vemm** (`/vem/`) is an independently maintained, unofficial Plex-compatible
+media player for Samsung Tizen TVs, using public Web APIs and AVPlay without root.
+
+## Quick install: 0.3.4
+
+Download the [0.3.4 unsigned prebuilt ZIP](https://github.com/dragoshont/vemm/releases/download/v0.3.4/Vemm-0.3.4-SIGN-BEFORE-INSTALL.zip)
+and [matching checksum](https://github.com/dragoshont/vemm/releases/download/v0.3.4/Vemm-0.3.4-SIGN-BEFORE-INSTALL.zip.sha256)
+from the [release](https://github.com/dragoshont/vemm/releases/tag/v0.3.4).
+**SIGN BEFORE INSTALL: this is not a ready-to-install WGT. No app build is needed.**
+
+Install Tizen Studio Web CLI, the TV SDK and Samsung Certificate Extension.
+Use **Tools > Certificate Manager > Samsung > TV** to create/select your own
+author/distributor profile for your TV's DUID. Enable Developer Mode and obtain
+normal installation permission. Keep passwords, certificates and DUIDs private.
+After verifying the checksum, extract, sign and install in a fresh directory:
+
+```sh
+unzip Vemm-0.3.4-SIGN-BEFORE-INSTALL.zip
+mkdir signed
+tizen package -t wgt -s YOUR_SAMSUNG_TV_PROFILE -o signed -- Vemm-0.3.4-SIGN-BEFORE-INSTALL
+tizen install -s TV_IP:26101 -n Vemm.wgt -- signed
+tizen run -s TV_IP:26101 -p VemmTvApp0.Vemm
+```
+
+Replace the profile/TV placeholders with your own setup. Packaging produces
+`signed/Vemm.wgt`; no `build-web` step or password argument is needed.
+The [0.3.4 release instructions](https://github.com/dragoshont/vemm/releases/tag/v0.3.4)
+cover the matching complete source, provenance and installation-permission step.
+The [profile/setup guide](docs/install-samsung.md#samsung-tv-profile-and-device-setup)
+explains the normal Samsung TV setup.
+
+**Changing an existing Vemm installation's signing author requires a one-time
+uninstall/reinstall; an in-place update across authors will not work.**
+Settings and saved sign-in may be lost, and Plex may need relinking.
+Fresh installations are unaffected. Keep your own author for subsequent
+updates; downloading the ZIP alone does not require uninstalling anything.
+
+## Tested scope and known limits
+
+Bounded physical-TV checks for the 0.3.4 product covered **Tizen 3, 9 and 10**:
+UE55MU6172 (Tizen 3), QE65Q80CATXXH/Q80C (Tizen 9) and
+QE55QN70FAUXXH/QN70F (Tizen 10). These included model-specific playback,
+seek and Back-navigation journeys; the [release notes](https://github.com/dragoshont/vemm/releases/tag/v0.3.4)
+describe the sample and sequence limits.
+
+**The original [#10](https://github.com/dragoshont/vemm/issues/10)
+E-AC-3-to-HLS-AAC-5.1 conversion was not reproduced, and the report remains
+open.** Separate E-AC-3-source and HLS H.264/AAC six-channel sample checks
+do not prove that conversion or physical picture/audio output. The tests
+are not universal Samsung model/codec support, a decoder root-cause finding
+or a claim that all intermittent playback/seek crashes are fixed.
+
+**[Vemm architecture](docs/vemm/03-architecture.md)** · **[Identity audit](docs/vemm/08-legacy-identity-audit.md)** · **[Report an issue](https://github.com/dragoshont/vemm/issues)** · **[Tizen TV Builder toolkit](https://github.com/dragoshont/tizen-tv-builder)**
+
+## Project and release history
 
 Vemm is a working brand, not a claim of completed trademark clearance. The
 canonical repository is [`dragoshont/vemm`](https://github.com/dragoshont/vemm).
 The archived [`dragoshont/plx-native`](https://github.com/dragoshont/plx-native)
 repository preserves the pre-migration review and historical Samsung releases.
-
-**I've tested the client on Tizen 4.0 and newer.** The recorded device checks below distinguish individual runtimes and features; they are not blanket certification of every model or codec.
+The [0.2.0 prerelease](https://github.com/dragoshont/vemm/releases/tag/v0.2.0)
+and [0.3.2 source/prebuilt release](https://github.com/dragoshont/vemm/releases/tag/v0.3.2)
+remain historical; use 0.3.4 above for the current prebuilt.
 
 The UI is inspired by [Gleb Linnik's LG client](https://github.com/GLinnik21/plx-native).
 Current source uses original Vemm vector artwork and the restrained **Blue
 Calm** theme: quiet navy surfaces, pale-blue focus and text-first controls,
 while preserving the existing cinematic composition and old-TV performance
-constraints.
-
-The implementation uses **Tizen Web APIs, HTML/CSS/JavaScript and Samsung AVPlay**.
-
-**[Vemm installation status](docs/install-samsung.md)** · **[Vemm architecture](docs/vemm/03-architecture.md)** · **[Identity audit](docs/vemm/08-legacy-identity-audit.md)** · **[Report an issue](https://github.com/dragoshont/vemm/issues)** · **[Tizen TV Builder toolkit](https://github.com/dragoshont/tizen-tv-builder)**
-
-## Release status and installation identity
-
-The published [Vemm 0.2.0 prerelease](https://github.com/dragoshont/vemm/releases/tag/v0.2.0)
-remains historical. **[Vemm 0.3.2: source + SIGN BEFORE INSTALL prebuilt](https://github.com/dragoshont/vemm/releases/tag/v0.3.2)**
-includes a verified CI-built unsigned ZIP: users only extract, sign and install,
-without building the product. Unsigned output is not installable; your own
-Samsung TV signing profile is required. See the [exact commands](docs/install-samsung.md#prebuilt-sign-before-install-no-product-build).
-Use the exact reviewed source commit
-`26cd06139770e0f3710eef4bc1028e95e36feff7` and matching archive/checksum.
-
-Sign the supplied prebuilt for your own TV with the official Samsung TV SDK:
-**Tizen Studio > Tools > Certificate Manager > Samsung > TV**, your own
-account and appropriate author/distributor profile for your TV DUID. Keep
-passwords, certificates and DUIDs private. Follow the
-[installation guide](docs/install-samsung.md).
-
-**If you change an existing Vemm installation's signing author, you must
-uninstall and reinstall the newly signed package; an in-place update from
-the old author will not work.** Uninstalling may
-erase settings and saved sign-in, so expect to reconfigure and relink Plex.
-Fresh installations are unaffected by this author-change migration. This is
-an author-change requirement, not permission for automated TV uninstall/reset.
-Downloading source alone does not require uninstalling anything. Generic
-signed candidates failed native installation and are not published as
-working installers. A device-bound private Q80C install/launch is not a
-public installer or current full Plex playback acceptance.
-
-**Known issue:** intermittent playback/seek crashes on 2017/Tizen 3 TVs remain
-under investigation. A successful earlier UE55MU6172 resume/seek/Back journey
-does not establish that all regressions are fixed or every model is supported.
+constraints. Plex Media Server owns libraries, metadata, authentication and
+permissions; Vemm owns the television client experience.
 
 Vemm uses the separate package/application
 identity `VemmTvApp0` / `VemmTvApp0.Vemm`, its own `vemm-tizen-*` local data and
@@ -106,7 +123,11 @@ Read the [full OFF/ON results](docs/samsung-027-graphics-performance.md), [accel
 
 ## TVs and compatibility
 
-The maintainer reports testing on **Tizen 4.0 and newer**. The retained automated/device evidence below covers Tizen 5.0 and 9.0, plus additional legacy checks on **2017 / Tizen 3.0**. The Tizen 4.0 statement is owner-reported rather than a newly collected benchmark result. Shipped JavaScript remains conservative ES5-compatible. Model year is not a capability test; newer sets can receive OS upgrades.
+Current 0.3.4 physical-TV checks cover Tizen 3, 9 and 10 as scoped above.
+The table below preserves **historical 0.2.7 graphics/runtime evidence**,
+not the current OS version or full acceptance of every listed TV.
+Shipped JavaScript remains conservative ES5-compatible. Model year is not a
+capability test; newer sets can receive OS upgrades.
 
 | Observed model | Current runtime in the recorded run | Scope of evidence |
 | --- | --- | --- |
