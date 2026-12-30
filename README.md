@@ -31,11 +31,13 @@ cover the matching complete source, provenance and installation-permission step.
 The [profile/setup guide](docs/install-samsung.md#samsung-tv-profile-and-device-setup)
 explains the normal Samsung TV setup.
 
-**Changing an existing Vemm installation's signing author requires a one-time
-uninstall/reinstall; an in-place update across authors will not work.**
+**If you change an existing Vemm installation's signing author, you must
+uninstall and reinstall the newly signed package once; an in-place update
+will not work across authors.**
 Settings and saved sign-in may be lost, and Plex may need relinking.
 Fresh installations are unaffected. Keep your own author for subsequent
-updates; downloading the ZIP alone does not require uninstalling anything.
+updates. Downloading source alone does not require uninstalling anything.
+Neither does downloading the ZIP alone.
 
 ## Tested scope and known limits
 
