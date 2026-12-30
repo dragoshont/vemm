@@ -192,6 +192,9 @@ network/FileReader work, ignores late results and prevents deferred downloads;
 client-wide cancellation still includes that request.
 
 Artwork storage limits are disk budgets, not decoded-image memory limits.
+Cached-image failures belong to the view that started their decode. A retired
+view's late error cannot evict or revoke an entry reused by the current view;
+a current decode failure still releases its bad entry and shows unavailable art.
 The existing in-memory compressed cache is capped at 1,500 downloaded entries,
 1 MiB per entry and 32–128 MiB total (about five percent of reported TV memory).
 The network download/decode queue has six active jobs; normal image admission

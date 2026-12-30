@@ -228,6 +228,41 @@ async function artworkByteBudget() {
     } finally { t.dom.window.close(); }
 }
 
+async function staleCachedDecodeCannotEvictCurrentArtwork() {
+    var t = boot({ hubs: 1 });
+    try {
+        await t.connect();
+        await t.loadImages();
+        await t.leaveHome();
+        t.back();
+        await t.showAllShelves();
+        var oldImage = t.cards()[0].querySelector("img");
+        var oldError = oldImage.onerror;
+        var url = oldImage.src;
+        assert.strictEqual(typeof oldError, "function", "Exercise a cached decode still owned by the old view");
+        await t.leaveHome();
+        t.back();
+        await t.showAllShelves();
+        await t.loadImages();
+        var currentImage = t.cards()[0].querySelector("img");
+        assert.strictEqual(currentImage.src, url, "The new view reuses the cached URL");
+        var downloads = t.state.transcodes;
+        oldError();
+        await t.settle();
+        assert(t.live().indexOf(url) !== -1, "A stale decoder error must not revoke artwork reused by the current view");
+        assert.strictEqual(currentImage.getAttribute("data-artwork-state"), "loaded");
+        assert.strictEqual(t.state.transcodes, downloads, "A retired callback must not start recovery downloads");
+
+        await t.leaveHome();
+        t.back();
+        await t.showAllShelves();
+        var failedImage = t.cards()[0].querySelector("img");
+        failedImage.onerror();
+        assert(t.revoked.indexOf(url) !== -1, "A current decode failure still evicts its own bad entry");
+        assert.strictEqual(failedImage.getAttribute("data-artwork-state"), "unavailable");
+    } finally { t.dom.window.close(); }
+}
+
 // Plex gives a playlist its picture as a composite rather than a thumb.
 async function playlistComposite() {
     var t = boot({ hubs: 1, playlist: true });
@@ -239,6 +274,6 @@ async function playlistComposite() {
     } finally { t.dom.window.close(); }
 }
 
-homeFromMemory().then(artworkCache).then(artworkByteBudget).then(playlistComposite).then(function () {
+homeFromMemory().then(artworkCache).then(artworkByteBudget).then(staleCachedDecodeCannotEvictCurrentArtwork).then(playlistComposite).then(function () {
     console.log("Tizen Home from memory and bounded artwork cache: passed");
 }).catch(function (error) { console.error(error); process.exitCode = 1; });

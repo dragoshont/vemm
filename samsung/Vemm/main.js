@@ -376,8 +376,8 @@
         job.node.onerror = function () {
             job.node.onload = null;
             job.node.onerror = null;
-            if (artworkCache[job.key] === entry) { releaseArtwork(job.key); }
             if (job.generation !== imageGeneration) { return; }
+            if (artworkCache[job.key] === entry) { releaseArtwork(job.key); }
             if (entry.preloaded && job.persist) {
                 artworkStore.remove(job.persist);
                 missed(job);
