@@ -27,8 +27,11 @@ The implementation uses **Tizen Web APIs, HTML/CSS/JavaScript and Samsung AVPlay
 
 The published [Vemm 0.2.0 prerelease](https://github.com/dragoshont/vemm/releases/tag/v0.2.0)
 remains historical. **[Vemm 0.3.2 is source-only](https://github.com/dragoshont/vemm/releases/tag/v0.3.2):
-no signed WGT is offered. Source and unsigned build output are not installable;
-Samsung TV signing is required.** Use the exact reviewed source commit
+no ready-to-install signed WGT is offered.** The release now includes a
+CI-built **SIGN BEFORE INSTALL prebuilt ZIP**: users only sign and install,
+without building the product. Unsigned output is not installable; your own
+Samsung TV signing profile is required. See the [exact commands](docs/install-samsung.md#prebuilt-sign-before-install-no-product-build).
+Use the exact reviewed source commit
 `26cd06139770e0f3710eef4bc1028e95e36feff7` and matching archive/checksum.
 
 Build/sign for your own TV with the official Samsung TV SDK:

@@ -9,6 +9,34 @@ source readiness is not signed-package or TV acceptance.
 
 ## Build and sign 0.3.2 for your own TV
 
+### Prebuilt: SIGN BEFORE INSTALL (no product build)
+
+Download `Vemm-0.3.2-SIGN-BEFORE-INSTALL.zip` and its matching checksum
+from the [actual release](https://github.com/dragoshont/vemm/releases/tag/v0.3.2).
+ZIP SHA256:
+`b1c9243341ca14f7e2779da62c22998b207f2f3e41ac13d5c0a1d7b9c5dce4b9`.
+This CI-built ZIP contains the exact64 reviewed product/legal payload files
+and no signatures or private certificates. **It is not a ready-to-install
+WGT.** No source build or `build-web` step is required.
+
+Configure your own Samsung TV profile and device as described below, verify
+the ZIP checksum, then run in a fresh directory:
+
+```sh
+unzip Vemm-0.3.2-SIGN-BEFORE-INSTALL.zip
+mkdir signed
+tizen package -t wgt -s YOUR_SAMSUNG_TV_PROFILE -o signed -- Vemm-0.3.2-SIGN-BEFORE-INSTALL
+tizen install -s TV_IP:26101 -n Vemm.wgt -- signed
+tizen run -s TV_IP:26101 -p VemmTvApp0.Vemm
+```
+
+Replace the profile/TV placeholders with your own setup. The extracted directory
+is `Vemm-0.3.2-SIGN-BEFORE-INSTALL/`; packaging produces `signed/Vemm.wgt`.
+No password argument is needed. The [official Samsung CLI guide](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/command-line-interface.html)
+documents packaging prebuilt output, installing and running. Your profile's
+signing and your TV's acceptance are local steps, not claimed public-artifact
+device tests. Keep your DUIDs, account and private certificates private.
+
 Use reviewed source commit `26cd06139770e0f3710eef4bc1028e95e36feff7` and
 its complete-source archive/checksum. The source manifest placeholder is
 versioned through the normal packaging stage, not by substituting later
