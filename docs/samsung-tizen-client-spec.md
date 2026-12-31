@@ -230,7 +230,7 @@ and redirect behavior still require named-device acceptance.
   during playback where the target API requires it. Unsupported tracks must fail clearly without a
   hang or silent loss of the working track.
 - **PLAY-6:** Support embedded text subtitles, external text subtitle retrieval/rendering, and
-  server-side subtitle transcode/burn-in where local rendering is unsupported. Investigate ASS/SSA,
+  explicit server-side subtitle transcode/burn-in where local rendering is unsupported. Investigate ASS/SSA,
   PGS and VobSub individually; never claim subtitle parity from an embedded-SRT result.
 - **PLAY-7:** Support chapters, Skip Intro, Skip Credits, Up Next/auto-advance, track menus, playback
   information and quality/source selection where Plex exposes the required data and action.

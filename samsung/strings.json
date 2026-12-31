@@ -1,4 +1,12 @@
 {
+  "Use server-rendered subtitles": {
+    "es": "Usar subtítulos renderizados por el servidor",
+    "be": "Выкарыстоўваць субтытры, адлюстраваныя серверам"
+  },
+  "The selected subtitles could not be displayed locally. Choose how to continue.": {
+    "es": "No se pudieron mostrar los subtítulos seleccionados en la TV. Elige cómo continuar.",
+    "be": "Не ўдалося адлюстраваць выбраныя субтытры на тэлевізары. Абярыце, як працягнуць."
+  },
   "Reconnecting...": { "es": "Reconectando...", "be": "Паўторнае падключэнне..." },
   "Plex could not be reached. Check the network and retry.": { "es": "No se pudo conectar con Plex. Revisa la red e inténtalo de nuevo.", "be": "Не ўдалося звязацца з Plex. Праверце сетку і паўтарыце." },
   "Reset to default tracks": { "es": "Restablecer pistas predeterminadas", "be": "Скінуць да прадвызначаных дарожак" },

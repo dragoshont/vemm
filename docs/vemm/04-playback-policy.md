@@ -209,15 +209,25 @@ paths, not that same concurrency gate. These source bounds do not
 measure decoded pixels, native AVPlay buffers or GPU/whole-process memory.
 Low-memory and sustained browsing/seeking acceptance remains hardware work.
 
-Supported SRT/subrip/WebVTT sidecars selected by PMS render locally by default.
-The exact selected stream is fetched and parsed before native playback, with
-no burn request or implicit PMS selection write. Held preparation reuses that
-text on explicit Play. Retry, quality and audio replacements retain the app
-renderer; changing only audio preserves the selected subtitle/language.
-Read/parse errors remain explicit rather than dropping captions or silently
-falling back to burn. Embedded/non-text rendering paths are unchanged by this
-bounded sidecar change. An explicit client track pick still permits the existing
-server-rendering path.
+Supported SRT/subrip/WebVTT subtitles selected by PMS render locally by default.
+The exact numeric stream ID is fetched and parsed before native playback, with
+no burn request or implicit PMS selection write. This includes embedded text
+without a sidecar key; no native track-index mapping is guessed. Held preparation
+reuses that text on explicit Play. Retry, quality and audio replacements retain
+the app renderer; changing only audio preserves the selected subtitle/language.
+The audio menu remains usable when PMS does not report a track language.
+
+An unsupported selected format or a failed text read/parse (including HTTP 501)
+stops before playback negotiation or native open. The existing recovery panel
+offers **Use server-rendered subtitles** and **Subtitles off**, along with
+Retry/Stop/Back. There is no automatic burn fallback or silent caption drop.
+The explicit recovery choice uses the existing Part stream-selection contract:
+server rendering preserves the selected subtitle ID; Off explicitly selects
+zero. It does not rewrite saved app preferences or per-show track memory.
+Retry, audio and quality changes retain the current title's chosen renderer.
+A retired view/session cannot apply a stale recovery choice or text result.
+ASS/PGS/VobSub are not claimed as locally supported; an explicit client subtitle
+pick still authorizes the existing server-rendering path.
 
 Native subtitle output belongs to the playback session. App-rendered captions
 and explicitly server-rendered captions remain separate; default starts and

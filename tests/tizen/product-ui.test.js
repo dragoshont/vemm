@@ -29,6 +29,8 @@ async function run(seekBackCase, focusModel, focusTizen) {
     var listener;
     var pendingSubtitleDownload = null;
     var holdSubtitleDownload = false;
+    var subtitleResponseStatus = 200;
+    var subtitleResponseText = "1\n00:00:01,000 --> 00:00:02,500\nSynthetic caption";
     var refuseNativeText = false;
     // Like a 2018 TV: no pause until the clock of a newly opened stream has run (a time event).
     var clockRan = false;
@@ -148,12 +150,14 @@ async function run(seekBackCase, focusModel, focusTizen) {
             assert.strictEqual(url.searchParams.get("allParts"), "1");
             assert(["42", "0"].includes(url.searchParams.get("subtitleStreamID")),
                 "Only the user's explicit text-overlay or Off pick is recorded");
-            assert(!url.searchParams.has("audioStreamID"), "Preserve default audio when no audio switch is requested");
+            if (url.searchParams.has("audioStreamID")) {
+                assert.strictEqual(url.searchParams.get("audioStreamID"), "1", "Only the explicit available audio track may be selected");
+            }
             container = {};
         }
         else if (url.pathname === "/library/streams/42") {
-            var subtitleBytes = Buffer.from("1\n00:00:01,000 --> 00:00:02,500\nSynthetic caption");
-            var subtitleResponse = { ok: true, status: 200, body: new ReadableStream({
+            var subtitleBytes = Buffer.from(subtitleResponseText);
+            var subtitleResponse = { ok: subtitleResponseStatus === 200, status: subtitleResponseStatus, body: new ReadableStream({
                 start: function (controller) { controller.enqueue(new Uint8Array(subtitleBytes)); controller.close(); }
             }) };
             return holdSubtitleDownload ? new Promise(function (resolve) {
@@ -1694,6 +1698,103 @@ async function run(seekBackCase, focusModel, focusTizen) {
         click("Close menu");
         window.document.dispatchEvent(new window.KeyboardEvent("keydown", { keyCode: 413, bubbles: true }));
         await settle();
+        var selectedCaption = movie.Media[0].Part[0].Stream[1];
+        async function playFreshCaption() {
+            remote("keydown", 10009); await settle();
+            window.document.querySelector(".media-card").click(); await settle();
+            click("Resume"); await settle();
+        }
+        delete selectedCaption.key;
+        selectedCaption.index = 2;
+        var writesBeforeEmbedded = count(/^\/library\/parts\//);
+        await playFreshCaption();
+        assert(!window.document.getElementById("playback-error"),
+            "A supported embedded text stream may use the existing numeric-ID endpoint without a sidecar key");
+        assert.strictEqual(requests.filter(function (request) { return /decision$/.test(request.path); }).pop()
+            .query.get("subtitles"), "none");
+        listener.oncurrentplaytime(1500);
+        assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "Synthetic caption");
+        assert.strictEqual(count(/^\/library\/parts\//), writesBeforeEmbedded);
+        click("Audio"); click("Other languages"); click("aac"); await settle();
+        listener.oncurrentplaytime(1501);
+        assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "Synthetic caption",
+            "An audio replacement preserves the automatic embedded cue renderer");
+        assert.strictEqual(requests.filter(function (request) { return /decision$/.test(request.path); }).pop()
+            .query.get("subtitles"), "none");
+        assert.strictEqual(requests.filter(function (request) { return /^\/library\/parts\//.test(request.path); }).pop()
+            .query.get("subtitleStreamID"), "42", "An audio change must not write Off for a locally rendered caption");
+        click("More"); click("Quality and version");
+        var localOtherQuality = Array.from(window.document.querySelectorAll("#player-menu button")).find(function (control) {
+            return control.getAttribute("aria-pressed") === "false";
+        });
+        assert(localOtherQuality);
+        localOtherQuality.click(); await settle();
+        listener.oncurrentplaytime(1502);
+        assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "Synthetic caption",
+            "A quality replacement preserves local cues without authorizing server rendering");
+        assert.strictEqual(requests.filter(function (request) { return /decision$/.test(request.path); }).pop()
+            .query.get("subtitles"), "none");
+        remote("keydown", 413); await settle();
+        var savedCaptionPreferences = window.localStorage.getItem("vemm-tizen-preferences");
+        var savedCaptionMemory = window.localStorage.getItem("vemm-tizen-track-memory");
+        for (var captionCase of [
+            { codec: "pgs" }, { codec: "ass" }, { codec: "vobsub" },
+            { codec: "srt", status: 501 }, { codec: "srt", text: "Not a subtitle" }
+        ]) {
+            for (var captionChoice of ["Use server-rendered subtitles", "Subtitles off"]) {
+                selectedCaption.codec = captionCase.codec;
+                subtitleResponseStatus = captionCase.status || 200;
+                subtitleResponseText = captionCase.text || "1\n00:00:01,000 --> 00:00:02,500\nSynthetic caption";
+                var beforeCaptionFailure = { opens: natives("open"), plays: natives("play"),
+                    decisions: count(/decision$/), writes: count(/^\/library\/parts\//) };
+                await playFreshCaption();
+                var captionRecovery = window.document.getElementById("playback-error");
+                assert(captionRecovery, JSON.stringify(captionCase) +
+                    ": unsupported/unavailable captions need the existing recovery panel before native start");
+                assert(captionRecovery.textContent.includes("Use server-rendered subtitles"));
+                assert(captionRecovery.textContent.includes("Subtitles off"));
+                assert.strictEqual(window.document.activeElement.textContent, "Use server-rendered subtitles");
+                assert.deepStrictEqual({ opens: natives("open"), plays: natives("play"),
+                    decisions: count(/decision$/), writes: count(/^\/library\/parts\//) }, beforeCaptionFailure,
+                    "Default caption failure must not silently burn, drop captions, write selection or call native start");
+                click("Audio"); click("Other languages"); click("aac"); await settle();
+                captionRecovery = window.document.getElementById("playback-error");
+                assert(captionRecovery && captionRecovery.textContent.includes("Use server-rendered subtitles"),
+                    "An audio-only change must preserve the unresolved default instead of authorizing subtitle burning");
+                assert.deepStrictEqual({ opens: natives("open"), plays: natives("play"),
+                    decisions: count(/decision$/), writes: count(/^\/library\/parts\//) }, beforeCaptionFailure);
+                var oldCaptionChoices = Array.from(captionRecovery.querySelectorAll("button")).filter(function (control) {
+                    return ["Use server-rendered subtitles", "Subtitles off"].includes(control.textContent);
+                });
+                click(captionChoice); await settle();
+                assert.strictEqual(state, "PLAYING", "The explicit recovery choice starts one replacement");
+                var captionDecision = requests.filter(function (request) { return /decision$/.test(request.path); }).pop();
+                assert.strictEqual(captionDecision.query.get("subtitles"), captionChoice === "Subtitles off" ? "none" : "burn");
+                assert.strictEqual(captionDecision.query.get("subtitleStreamID"), captionChoice === "Subtitles off" ? "0" : "42");
+                assert.strictEqual(count(/^\/library\/parts\//), beforeCaptionFailure.writes + 1,
+                    "Only the explicit viewer choice writes selection; recovery never changes saved app preferences");
+                listener.oncurrentplaytime(1500);
+                listener.onsubtitlechange(3000, "Unsolicited native caption");
+                assert.strictEqual(window.document.getElementById("subtitle-text").textContent, "",
+                    "Server rendering and Off cannot retain app cues or a native caption");
+                var opensAfterCaptionChoice = natives("open");
+                var writesAfterCaptionChoice = count(/^\/library\/parts\//);
+                oldCaptionChoices.forEach(function (control) { control.click(); });
+                await settle();
+                assert.strictEqual(natives("open"), opensAfterCaptionChoice,
+                    "Detached old recovery choices cannot replace the current session");
+                assert.strictEqual(count(/^\/library\/parts\//), writesAfterCaptionChoice);
+                listener.onerror("PLAYER_ERROR_NOT_SUPPORTED_FORMAT"); await settle();
+                click("Retry playback"); await settle();
+                assert(!window.document.getElementById("playback-error"),
+                    "Retry preserves the explicit rendering choice rather than asking or burning implicitly");
+                assert.strictEqual(requests.filter(function (request) { return /decision$/.test(request.path); }).pop()
+                    .query.get("subtitles"), captionChoice === "Subtitles off" ? "none" : "burn");
+                assert.strictEqual(window.localStorage.getItem("vemm-tizen-preferences"), savedCaptionPreferences);
+                assert.strictEqual(window.localStorage.getItem("vemm-tizen-track-memory"), savedCaptionMemory);
+                remote("keydown", 413); await settle();
+            }
+        }
         console.log("Tizen host DOM product journey: browse, subtitle settings, inspector, skip, show playback passed");
     } finally { dom.window.close(); }
 }

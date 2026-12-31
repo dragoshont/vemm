@@ -17,6 +17,15 @@
         return new Error("This file can't be played. It may be damaged or not analyzed on the Plex server.");
     }
 
+    function subtitleError(id, cause) {
+        var error = new Error("The selected subtitles could not be displayed locally. Choose how to continue.");
+        error.code = "subtitle-rendering";
+        error.subtitleId = trackId(id);
+        if (cause && cause.status) { error.status = cause.status; }
+        if (cause && cause.scope) { error.scope = cause.scope; }
+        return error;
+    }
+
     // Unset audio/subtitle ids follow PMS `Stream.selected`, which already applies the account's
     // language preferences and any earlier pick. Only an explicit choice (Off included) is
     // written back with PUT /library/parts, matching the LG client.
@@ -41,7 +50,6 @@
                 nativeTextIndex(options.nativeSubtitleIndex) !== null) { return null; }
         return (part.Stream || []).filter(function (stream) {
             return Number(stream.streamType) === 3 && trackId(stream.id) === tracks.subtitleId &&
-                typeof stream.key === "string" && stream.key &&
                 ["srt", "subrip", "webvtt"].indexOf(stream.codec) !== -1;
         })[0] || null;
     }
@@ -203,8 +211,9 @@
         var multipart = media.Part.length > 1;
         var tracks = resolveTracks(part, options);
         var textSubtitle = kind === "video" ? localSubtitle(part, tracks, options) : null;
-        // Supported PMS-selected sidecars use the app renderer; explicit client picks retain server rendering.
-        var burn = tracks.subtitleId && !textSubtitle && !options.overlaySubtitle && nativeTextIndex(options.nativeSubtitleIndex) === null ?
+        // A PMS default is not permission to burn; only an explicit client pick authorizes server rendering.
+        var burn = options.subtitleId !== undefined && tracks.subtitleId && !options.overlaySubtitle &&
+            nativeTextIndex(options.nativeSubtitleIndex) === null ?
             tracks.subtitleId : 0;
         var profile = options.profile;
         var range = String(media.videoDynamicRange || "");
@@ -307,17 +316,21 @@
         var textCues = null;
 
         function loadTextSubtitle() {
-            if (!selection.textSubtitle) { return Promise.resolve(); }
+            if (selection.kind !== "video" || !selection.tracks.subtitleId || settings.subtitleId !== undefined ||
+                    settings.overlaySubtitle || nativeSubtitleIndex !== null) { return Promise.resolve(); }
             if (!textLoading) {
                 textLoading = Promise.resolve().then(function () {
                     if (closed || stopping) { throw new Error("Playback was cancelled."); }
-                    if (!options.subtitles || typeof options.subtitles.parse !== "function") {
-                        throw new Error("This subtitle format needs server rendering.");
+                    if (!selection.textSubtitle || !options.subtitles || typeof options.subtitles.parse !== "function") {
+                        throw subtitleError(selection.tracks.subtitleId);
                     }
                     return client.subtitleText(selection.tracks.subtitleId, selection.textSubtitle.codec);
                 }).then(function (text) {
                     if (closed || stopping) { throw new Error("Playback was cancelled."); }
                     textCues = options.subtitles.parse(text);
+                }).catch(function (error) {
+                    if (closed || stopping) { throw new Error("Playback was cancelled."); }
+                    throw error && error.code === "subtitle-rendering" ? error : subtitleError(selection.tracks.subtitleId, error);
                 });
             }
             return textLoading;
@@ -475,11 +488,11 @@
         }
         function openStream() {
             if (closed || stopping) { throw new Error("Playback was cancelled."); }
-            if (selection.force && !selection.direct) {
-                throw new Error("Direct Play is set to Force, but this selection requires server conversion. Change subtitle settings or turn off Force.");
-            }
             return loadTextSubtitle().then(function () {
                 if (closed || stopping) { throw new Error("Playback was cancelled."); }
+                if (selection.force && !selection.direct) {
+                    throw new Error("Direct Play is set to Force, but this selection requires server conversion. Change subtitle settings or turn off Force.");
+                }
                 publishTextSubtitle();
                 return selection.tracks.explicit ?
                     client.selectStreams(selection.part.id, selection.tracks.audioId, selection.tracks.subtitleId) : null;
@@ -757,7 +770,7 @@
         });
     }
 
-    return { plan: plan, create: create, fits: fits, rungFor: rungFor, streamMode: streamMode,
+    return { plan: plan, create: create, fits: fits, rungFor: rungFor, streamMode: streamMode, subtitleError: subtitleError,
         recommend: recommend, warns: warns, buffering: buffering, ceiling: ceiling, recordSpeed: recordSpeed, recentSpeed: recentSpeed, measureSpeed: measureSpeed, sampleUrl: sampleUrl,
         qualities: Object.keys(LADDER) };
 }));

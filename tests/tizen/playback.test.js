@@ -311,7 +311,104 @@ async function legacyHlsPreparation() {
         }
     }
 }
+async function explicitCaptionRecovery() {
+    var selected = JSON.parse(JSON.stringify(item));
+    selected.Media[0].Part[0].Stream.push(
+        { id: 32, streamType: 2, codec: "aac", languageCode: "fra", selected: true },
+        { id: 41, streamType: 3, codec: "pgs", languageCode: "eng", selected: true });
+    assert.strictEqual(playback.plan(selected, {}).query.subtitles, "none",
+        "An unsupported PMS default must wait for a viewer choice, never implicitly burn");
+    assert.strictEqual(playback.plan(selected, {}).tracks.subtitleId, 41,
+        "Waiting for a rendering choice must preserve the selected caption and language");
+    for (var scenario of [
+        { codec: "pgs" }, { codec: "ass" }, { codec: "vobsub" }, { codec: undefined },
+        { codec: "srt", status: 501 }, { codec: "webvtt", text: "Not a subtitle" },
+        { codec: "srt", text: "1\n00:00:02,000 --> 00:00:01,000\nInvalid range" }
+    ]) {
+        for (var held of [false, true]) {
+            var test = rig();
+            var events = [];
+            selected.Media[0].Part[0].Stream[2].codec = scenario.codec;
+            test.client.subtitleText = function (id, codec) {
+                test.calls.push(["text", id, codec]);
+                if (scenario.status) {
+                    var failure = new Error("Plex refused the subtitle.");
+                    failure.status = scenario.status;
+                    return Promise.reject(failure);
+                }
+                return Promise.resolve(scenario.text);
+            };
+            var session = playback.create({ client: test.client, adapter: test.adapter, item: selected,
+                subtitles: subtitles, onEvent: function (event) { events.push(event); } });
+            try {
+                if (held) { await assert.rejects(session.prepare(), { code: "subtitle-rendering", subtitleId: 41 }); }
+                await assert.rejects(session.start(), function (error) {
+                    return error.code === "subtitle-rendering" && error.subtitleId === 41 &&
+                        (!scenario.status || error.status === scenario.status);
+                }, "Missing local output needs explicit recovery before native start");
+                await assert.rejects(session.start(), { code: "subtitle-rendering", subtitleId: 41 });
+                assert(!test.calls.some(function (call) {
+                    return ["open", "play", "close", "decision", "streams", "timeline"].includes(call[0]);
+                }), "A rejected local caption must not open, retry, write selection or start native playback");
+                assert(!events.some(function (event) { return event.type === "subtitle-cues"; }),
+                    "A failed parser must never publish incomplete cues");
+                assert.strictEqual(test.calls.filter(function (call) { return call[0] === "text"; }).length,
+                    ["srt", "webvtt"].includes(scenario.codec) ? 1 : 0,
+                    "Unsupported formats are not downloaded; held activation reuses a failed text result");
+                assert.deepStrictEqual(session.selection(), { audioId: 32, subtitleId: 41, explicit: false });
+            } finally { await session.stop(); }
+        }
+    }
+    selected.Media[0].Part[0].Stream[2].codec = "pgs";
+    var audioOnly = rig();
+    var audioOnlySession = playback.create({ client: audioOnly.client, adapter: audioOnly.adapter, item: selected,
+        settings: { audioId: 31 }, subtitles: subtitles });
+    try {
+        await assert.rejects(audioOnlySession.start(), { code: "subtitle-rendering", subtitleId: 41 },
+            "An audio-only change cannot authorize burning an unsupported default caption");
+        assert.strictEqual(audioOnly.calls.length, 0, "Rendering must be resolved before even the explicit audio selection");
+    } finally { await audioOnlySession.stop(); }
+    selected.Media[0].Part[0].Stream[2].codec = "srt";
+    selected.Media[0].Part[0].Stream[2].index = 2;
+    for (var embeddedHeld of [false, true]) {
+        var embedded = rig();
+        var embeddedEvents = [];
+        embedded.client.subtitleText = function (id) {
+            embedded.calls.push(["text", id]);
+            return Promise.resolve("1\n00:00:01,000 --> 00:00:02,000\nEmbedded caption");
+        };
+        var embeddedSession = playback.create({ client: embedded.client, adapter: embedded.adapter, item: selected,
+            subtitles: subtitles, onEvent: function (event) { embeddedEvents.push(event); } });
+        try {
+            if (embeddedHeld) { await embeddedSession.prepare(); }
+            await embeddedSession.start();
+            var cues = embeddedEvents.find(function (event) { return event.type === "subtitle-cues"; });
+            assert(cues && !cues.sidecar && subtitles.at(cues.cues, 1500) === "Embedded caption",
+                "A supported embedded text ID can be retrieved without a sidecar key or guessed native index");
+            assert.strictEqual(embedded.calls.filter(function (call) { return call[0] === "text"; }).length, 1);
+            assert.strictEqual(embedded.calls.find(function (call) { return call[0] === "decision"; })[1].subtitles, "none");
+            assert(!embedded.calls.some(function (call) { return call[0] === "streams"; }));
+        } finally { await embeddedSession.stop(); }
+    }
+    selected.Media[0].Part[0].Stream[2].codec = "pgs";
+    for (var chosen of [41, 0]) {
+        var explicit = rig();
+        var explicitSession = playback.create({ client: explicit.client, adapter: explicit.adapter, item: selected,
+            settings: { subtitleId: chosen, paused: true } });
+        try {
+            await explicitSession.start();
+            assert.deepStrictEqual(explicit.calls[0], ["streams", "20", 32, chosen],
+                "Only an explicit server-rendered or Off choice may write the selected streams");
+            assert.strictEqual(explicit.calls[1][1].subtitles, chosen ? "burn" : "none");
+            assert.strictEqual(explicit.calls[1][1].subtitleStreamID, chosen);
+            assert.strictEqual(explicit.calls.find(function (call) { return call[0] === "open"; })[3], true);
+            assert.deepStrictEqual(explicit.calls.find(function (call) { return call[0] === "open"; })[4].subtitles,
+                { enabled: false, index: null }, "Explicit server output and Off both silence native captions");
+        } finally { await explicitSession.stop(); }
+    }
+}
 async function run() {
+    await explicitCaptionRecovery();
     await legacyHlsPreparation();
     await retiredConvertedSeeks();
     var plan = playback.plan(item, { offset: 5000 });
@@ -445,12 +542,13 @@ async function run() {
     ];
     var preferredPlan = playback.plan(preferred, {});
     assert.strictEqual(preferredPlan.query.audioStreamID, 32, "The server-selected audio (account language preference) must be kept");
-    assert.strictEqual(preferredPlan.query.subtitleStreamID, 41, "The server-selected subtitle (e.g. forced/foreign) must stay on");
-    assert.strictEqual(preferredPlan.query.subtitles, "burn");
+    assert.strictEqual(preferredPlan.tracks.subtitleId, 41, "The server-selected subtitle/language must be preserved");
+    assert.strictEqual(preferredPlan.query.subtitleStreamID, 0, "Preserving a default is not permission to burn it");
+    assert.strictEqual(preferredPlan.query.subtitles, "none");
     var preferredRig = rig();
     var preferredSession = playback.create({ client: preferredRig.client, adapter: preferredRig.adapter, item: preferred });
-    await preferredSession.start();
-    assert(!preferredRig.calls.some(function (call) { return call[0] === "streams"; }));
+    await assert.rejects(preferredSession.start(), { code: "subtitle-rendering", subtitleId: 41 });
+    assert.strictEqual(preferredRig.calls.length, 0, "Unrenderable defaults wait without opening or writing selection");
     assert.deepStrictEqual(preferredSession.selection(), { audioId: 32, subtitleId: 41, explicit: false });
     await preferredSession.stop();
     var textItem = JSON.parse(JSON.stringify(preferred));
@@ -523,7 +621,7 @@ async function run() {
     failedText.client.subtitleText = function () { return Promise.reject(textFailure); };
     var failedTextSession = playback.create({ client: failedText.client, adapter: failedText.adapter,
         item: textItem, subtitles: subtitles });
-    await assert.rejects(failedTextSession.start(), function (error) { return error === textFailure; },
+    await assert.rejects(failedTextSession.start(), { code: "subtitle-rendering", subtitleId: 41 },
         "A supported-text transport failure is explicit, never a silent caption drop or automatic burn fallback");
     assert(!failedText.calls.some(function (call) { return call[0] === "open" || call[0] === "decision"; }));
     await failedTextSession.stop();
@@ -558,8 +656,8 @@ async function run() {
         } finally { await nativeSession.stop(); }
     }
     for (var invalidNativeIndex of [undefined, null, "7", -1, 7.5, NaN, Infinity]) {
-        var invalidNativePlan = playback.plan(nativeItem, { nativeSubtitleIndex: invalidNativeIndex });
-        assert.strictEqual(invalidNativePlan.query.subtitles, "burn", "Invalid native intent must not suppress the selected PMS subtitle");
+        var invalidNativePlan = playback.plan(nativeItem, { subtitleId: 42, nativeSubtitleIndex: invalidNativeIndex });
+        assert.strictEqual(invalidNativePlan.query.subtitles, "burn", "Invalid native intent cannot suppress an explicit server-rendered choice");
         assert.strictEqual(invalidNativePlan.query.subtitleStreamID, 42);
     }
     var overlayRig = rig();
@@ -573,8 +671,8 @@ async function run() {
     } finally { await overlaySession.stop(); }
     assert.strictEqual(playback.plan(nativeItem, { subtitleId: 42 }).query.subtitles, "burn",
         "Returning to an explicit PMS choice restores burn-in");
-    assert.strictEqual(playback.plan(nativeItem, {}).query.subtitles, "burn",
-        "A new title/default start must not inherit another session's native ownership");
+    assert.strictEqual(playback.plan(nativeItem, {}).query.subtitles, "none",
+        "A new title/default start inherits neither native ownership nor permission to burn");
     assert.strictEqual(playback.plan(nativeItem, { subtitleId: 0 }).query.subtitles, "none");
     var selectedAudio = JSON.parse(JSON.stringify(item));
     var selectedProfile = {
@@ -601,7 +699,8 @@ async function run() {
         var forcedRig = rig();
         var forcedSession = playback.create({
             client: forcedRig.client, adapter: forcedRig.adapter, item: forcedItem,
-            settings: { profile: selectedProfile, quality: "original", directPlay: "force" }
+            settings: { profile: selectedProfile, quality: "original", directPlay: "force",
+                subtitleId: forcedItem === preferred ? 41 : undefined }
         });
         await assert.rejects(forcedSession.start(), /force|forced/i,
             "Force must refuse required subtitle burning or multipart joining instead of silently transcoding");

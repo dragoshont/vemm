@@ -4260,7 +4260,7 @@
     // A start that failed without a word from Plex (no HTTP status) and not for a reason AVPlay names as the file's
     // own (unsupported, invalid): the connection again, so worth waiting for.
     function connectionFailure(error) {
-        if (!error || error.status || error.code === "cancelled") { return false; }
+        if (!error || error.status || error.code === "cancelled" || error.code === "subtitle-rendering") { return false; }
         if (/^avplay-/.test(String(error.code || "")) && error.code !== "avplay-prepare-timeout") {
             return (error.nativeCode || error.reason) === "PLAYER_ERROR_CONNECTION_FAILED";
         }
@@ -4337,7 +4337,7 @@
         reconnect.start(pause);
     }
 
-    function recoverPlayer(restart) {
+    function recoverPlayer(restart, subtitleId) {
         if (!player || playerClosing || !playerSettings) { return; }
         var failedPlayer = player;
         var item = playerItem;
@@ -4347,12 +4347,12 @@
         var position = restart ? 0 : (snapshot.position || playerPosition || settings.offset || 0);
         var tracks = {
             audioId: settings.audioId,
-            subtitleId: settings.subtitleId,
+            subtitleId: subtitleId === undefined ? settings.subtitleId : subtitleId,
             paused: wantsPause(),
-            subtitleSidecar: settings.subtitleSidecar,
-            nativeSubtitleIndex: settings.nativeSubtitleIndex
+            subtitleSidecar: subtitleId === undefined && settings.subtitleSidecar,
+            nativeSubtitleIndex: subtitleId === undefined ? settings.nativeSubtitleIndex : undefined
         };
-        if (settings.overlaySubtitle && externalCues) { tracks.cues = externalCues; }
+        if (subtitleId === undefined && settings.overlaySubtitle && externalCues) { tracks.cues = externalCues; }
         stopPlayer(function () { startPlayer(item, client, position, settings.mediaIndex, tracks); });
     }
 
@@ -4373,6 +4373,12 @@
         var panel = element("section", "playback-error");
         panel.id = "playback-error";
         panel.setAttribute("role", "alertdialog");
+        var owner = player;
+        var generation = viewGeneration;
+        function current() { return player === owner && generation === viewGeneration && !playerClosing; }
+        function recover(restart, subtitleId) {
+            if (current()) { recoverPlayer(restart, subtitleId); }
+        }
         panel.appendChild(element("h2", "", translate("Playback problem")));
         panel.appendChild(element("p", "help-text", message));
         var nativeApi = window.VemmAvplay;
@@ -4381,14 +4387,19 @@
             nativeApi.nativeErrorCode(error && (error.nativeCode || error.reason));
         var diagnostic = [operation, nativeCode].filter(Boolean).join(" / ");
         if (diagnostic) { panel.appendChild(element("p", "help-text playback-native-code", diagnostic)); }
+        if (error && error.code === "subtitle-rendering" && error.subtitleId > 0) {
+            button(panel, "Use server-rendered subtitles", function () { recover(false, error.subtitleId); });
+            button(panel, "Subtitles off", function () { recover(false, 0); });
+        }
         button(panel, "Retry playback", function () {
-            recoverPlayer(false);
+            recover(false);
         });
         button(panel, "Restart", function () {
-            recoverPlayer(true);
+            recover(true);
         });
-        button(panel, "Stop playback", stopPlayer);
+        button(panel, "Stop playback", function () { if (current()) { stopPlayer(); } });
         button(panel, "Back", function () {
+            if (!current()) { return; }
             if (panel.parentNode) { panel.parentNode.removeChild(panel); }
             showHud();
         });
@@ -5970,7 +5981,9 @@
             reloadTracks(audioId, stream.id, window.VemmSubtitles.parse(text), stream.index === undefined ||
                 stream.index === null);
         }).catch(function (error) {
-            if (player === selectedPlayer && !playerClosing && generation === subtitleSearchGeneration) { showPlayerError(error); }
+            if (player === selectedPlayer && !playerClosing && generation === subtitleSearchGeneration) {
+                showPlayerError(window.VemmPlayback.subtitleError(stream.id, error));
+            }
         });
     }
 
@@ -6098,7 +6111,7 @@
             var stream = streams.filter(function (entry) {
                 return (entry.language || entry.languageTag || entry.languageCode) === name;
             })[0];
-            var code = stream && (stream.languageCode || stream.languageTag || "");
+            var code = stream && (stream.languageCode || stream.languageTag || "") || "";
             return code.toLowerCase().slice(0, 2) === preferences.language.slice(0, 2);
         })[0];
         if (language === "__other_languages") {
@@ -6122,7 +6135,7 @@
                 var label = stream.displayTitle || stream.language || stream.codec || String(stream.id);
                 var choice = button(menu, label, function () {
                     if (type === "audio") {
-                        reload(stream.id, current.subtitleId, externalCues, playerSettings.subtitleSidecar,
+                        reload(stream.id, playerSettings.subtitleId, externalCues, playerSettings.subtitleSidecar,
                             playerSettings.nativeSubtitleIndex);
                     }
                     else { reload(current.audioId, stream.id); }
